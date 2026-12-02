@@ -1,31 +1,38 @@
 package com.skal.deadbolt
 
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.fragment.app.FragmentActivity
+import com.skal.deadbolt.shared.AndroidDeadboltHost
 
 class MainActivity : FragmentActivity() {
+
+    private lateinit var deadboltHost: AndroidDeadboltHost
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        deadboltHost = AndroidDeadboltHost.getOrCreate(applicationContext)
+        deadboltHost.attachActivity(this)
 
         setContent {
-            App()
+            DeadboltApp(container = deadboltHost.container)
         }
     }
-}
 
-@Preview
-@Composable
-fun AppAndroidPreview() {
-    App()
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::deadboltHost.isInitialized) {
+            deadboltHost.onUserInteraction()
+        }
+    }
+
+    override fun onDestroy() {
+        if (::deadboltHost.isInitialized) {
+            deadboltHost.detachActivity(this)
+        }
+        super.onDestroy()
+    }
 }
