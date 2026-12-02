@@ -17,6 +17,10 @@ class KdbxTimestampAndXmlSecurityTest {
 
     @Test
     fun timestampEncodesAndDecodesKdbx4AndIso8601() {
+        // Unix epoch 0 -> 62_135_596_800L LE = 00 F7 91 77 0E 00 00 00 -> "APeRdw4AAAA="
+        assertEquals("APeRdw4AAAA=", KdbxTimestamp.encodeKdbx4(0L))
+        assertEquals(0L, KdbxTimestamp.decode("APeRdw4AAAA="))
+
         val ts = 1_772_345_678L // 2026-03-01...
         val kdbx4Encoded = KdbxTimestamp.encodeKdbx4(ts)
         assertEquals(ts, KdbxTimestamp.decode(kdbx4Encoded))

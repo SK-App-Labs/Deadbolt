@@ -166,7 +166,7 @@ class VaultMergerTest {
         assertTrue(newerEntry.history.any { it.password.useChars { c -> c.concatToString() } == "local-pw" })
         mNewer.mergedVault.close()
 
-        // 2. KEEP_LOCAL_ARCHIVE_REMOTE
+        // 2. KEEP_LOCAL_ARCHIVE_REMOTE (and verify repeat merge idempotency even when remote was newer)
         val mLocal = VaultMerger.applyMerge(
             local,
             remote,
@@ -175,6 +175,8 @@ class VaultMergerTest {
         val localKept = mLocal.mergedVault.rootGroup.findEntry(uuid)!!
         assertEquals("local-pw", localKept.password.useChars { it.concatToString() })
         assertTrue(localKept.history.any { it.password.useChars { c -> c.concatToString() } == "remote-pw" })
+        val repeatLocalDiff = VaultMerger.diff(mLocal.mergedVault, remote)
+        assertFalse(repeatLocalDiff.hasChanges)
         mLocal.mergedVault.close()
 
         // 3. KEEP_REMOTE_ARCHIVE_LOCAL

@@ -137,11 +137,13 @@ object VaultMerger {
                     val localHasRemoteAncestor = isAncestorOf(remoteEntry, localEntry)
 
                     when {
-                        remoteHasLocalAncestor && !localHasRemoteAncestor -> {
+                        remoteHasLocalAncestor && !localHasRemoteAncestor &&
+                            remoteEntry.times.lastModificationTime >= localEntry.times.lastModificationTime -> {
                             fastForwardUpdates.add(uuid)
                         }
-                        localHasRemoteAncestor && !remoteHasLocalAncestor -> {
-                            // Local is strictly newer descendant of remote; no action required
+                        localHasRemoteAncestor -> {
+                            // Remote's exact version is already archived in local's history
+                            // (covers both strictly newer local edits and KEEP_LOCAL_ARCHIVE_REMOTE idempotency).
                         }
                         else -> {
                             val alreadyDuplicated = existingConflictCopiesByOrigin[uuid.toHexString()]
@@ -442,9 +444,6 @@ object VaultMerger {
     }
 
     private fun isAncestorOf(ancestor: VaultEntry, descendant: VaultEntry): Boolean {
-        if (descendant.times.lastModificationTime < ancestor.times.lastModificationTime) {
-            return false
-        }
         val ancestorSnap = ancestor.toSnapshot()
         return ancestorSnap.use { snap ->
             descendant.history.any { hist ->
