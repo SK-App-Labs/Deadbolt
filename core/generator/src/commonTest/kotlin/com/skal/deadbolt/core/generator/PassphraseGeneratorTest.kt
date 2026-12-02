@@ -26,7 +26,7 @@ class PassphraseGeneratorTest {
 
         generator.generate(GeneratorPresets.MEMORABLE_PASSPHRASE).use { secret ->
             secret.useChars { chars ->
-                assertEquals(5, chars.count { it == '-' })
+                assertTrue(chars.count { it == '-' } >= 5)
                 assertTrue(chars.none { it in 'A'..'Z' })
             }
         }

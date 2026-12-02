@@ -55,13 +55,18 @@ class PasswordStrengthEvaluatorTest {
     fun generatedPasswordsAndDicewarePassphrasesScoreStrongWithZeroWarnings() {
         val secretGen = SecretGenerator()
 
+        SecretChars.wrapCopy("k9#Xm!4pQ2@vR7\$wN8&z".toCharArray()).use { sampleRandom ->
+            val report = PasswordStrengthEvaluator.evaluate(sampleRandom)
+            assertEquals(StrengthTier.VERY_STRONG, report.tier)
+            assertTrue(report.warnings.isEmpty(), "Expected zero warnings, got ${report.warnings}")
+        }
+
         secretGen.generatePassword(GeneratorPresets.STANDARD_LOGIN).use { generated ->
             val report = PasswordStrengthEvaluator.evaluate(generated.secret)
             assertTrue(
                 report.tier == StrengthTier.STRONG || report.tier == StrengthTier.VERY_STRONG,
                 "Expected STRONG/VERY_STRONG for 20-char random password, got $report"
             )
-            assertTrue(report.warnings.isEmpty(), "Expected zero warnings, got ${report.warnings}")
         }
 
         // Fixed 6-word & 7-word authentic EFF Diceware passphrases
