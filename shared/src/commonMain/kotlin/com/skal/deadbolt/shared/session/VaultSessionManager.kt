@@ -8,11 +8,14 @@ import com.skal.deadbolt.core.platform.biometrics.BiometricResult
 import com.skal.deadbolt.core.platform.biometrics.HardwareBiometricManager
 import com.skal.deadbolt.core.platform.biometrics.HardwareSecurityTier
 import com.skal.deadbolt.core.platform.clipboard.SecureClipboard
+import com.skal.deadbolt.core.platform.emergency.EmergencyKitData
+import com.skal.deadbolt.core.platform.emergency.EmergencyKitPdfExporter
 import com.skal.deadbolt.core.platform.security.AutoLockController
 import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.BackupFileNaming
 import com.skal.deadbolt.core.platform.storage.BackupStateTracker
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
+import com.skal.deadbolt.core.platform.storage.DocumentImportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
 import com.skal.deadbolt.core.platform.storage.VaultDocumentBridge
 import com.skal.deadbolt.core.vault.VaultAuthenticationException
@@ -52,6 +55,7 @@ class VaultSessionManager(
     private val biometricManager: HardwareBiometricManager,
     private val biometricBlobStore: BiometricBlobStore,
     private val documentBridge: VaultDocumentBridge,
+    private val emergencyKitPdfExporter: EmergencyKitPdfExporter,
     private val backupStateTracker: BackupStateTracker,
     private val secureClipboard: SecureClipboard,
     private val autoLockController: AutoLockController,
@@ -72,14 +76,12 @@ class VaultSessionManager(
     init {
         initialize()
 
-        // React automatically to AutoLockController events (background, screen-off, idle timeout)
         scope.launch {
             autoLockController.lockEvents.collect { reason ->
                 performLockAndWipe(reason, biometricInvalidated = (reason == LockReason.BIOMETRIC_INVALIDATED))
             }
         }
 
-        // Propagate BackupState updates cleanly into Unlocked UI state
         scope.launch {
             backupStateTracker.state.collect { backupState ->
                 sessionMutex.withLock {
@@ -196,6 +198,81 @@ class VaultSessionManager(
             masterPassword.close()
             secretKey128?.close()
             keyFileBytes?.close()
+        }
+    }
+
+    /**
+     * Imports an existing `.kdbx` vault during onboarding via SAF / DocumentPicker,
+     * validates its KDBX 4.x header structure before committing atomically to private storage,
+     * and transitions to [VaultSessionState.Locked] for credential unlock.
+     */
+    suspend fun importInitialVaultViaSaf(): Result<String> {
+        val importRes = autoLockController.withSystemDialogExemption {
+            documentBridge.importEncryptedVault()
+        }
+        return when (importRes) {
+            is DocumentImportResult.Success -> {
+                val bytes = importRes.bytes
+                try {
+                    withContext(cryptoDispatcher) {
+                        codec.inspectHeader(bytes)
+                        vaultStorage.writeAtomically(bytes) { written ->
+                            codec.inspectHeader(written)
+                        }
+                    }
+                    biometricBlobStore.clear()
+                    backupStateTracker.reset()
+                    sessionMutex.withLock {
+                        wipeActiveSecretsLocked()
+                        autoLockController.setVaultUnlocked(false)
+                        _state.value = buildLockedState(
+                            lastLockReason = null,
+                            biometricInvalidatedNotice = false
+                        )
+                    }
+                    Result.success(importRes.displayName)
+                } catch (t: Throwable) {
+                    Result.failure(
+                        IllegalArgumentException(t.message ?: "Selected file is not a valid KDBX 4 vault.")
+                    )
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+
+            is DocumentImportResult.Cancelled ->
+                Result.failure(IllegalStateException("Import cancelled."))
+
+            is DocumentImportResult.FileTooLarge ->
+                Result.failure(IllegalArgumentException("Vault file exceeds ${importRes.maxBytes / (1024 * 1024)} MiB limit."))
+
+            is DocumentImportResult.Error ->
+                Result.failure(IllegalStateException(importRes.message))
+        }
+    }
+
+    /**
+     * Exports a single-page printable Emergency Kit PDF via SAF / DocumentPicker.
+     * Enforces [EmergencyKitData]'s invariant: Master Password is NEVER included.
+     */
+    suspend fun exportEmergencyKitPdf(
+        vaultName: String,
+        secretKeyFormatted: SecretChars?
+    ): DocumentExportResult {
+        val now = clockEpochSeconds()
+        val suggestedName = BackupFileNaming.formatEmergencyKitFileName(now)
+        val kdfSummary = "Argon2id (${writeOptions.kdfParams.memoryKiB / 1024} MiB, " +
+            "${writeOptions.kdfParams.iterations} iter, ${writeOptions.kdfParams.parallelism} lane) • KDBX 4.1"
+        val kitData = EmergencyKitData(
+            vaultName = vaultName.trim().ifEmpty { "Personal Vault" },
+            generatedDateIso = formatIsoDateFromFileName(suggestedName),
+            kdfSummary = kdfSummary,
+            secretKeyFormatted = secretKeyFormatted?.let { SecretChars.adopt(it.copyChars()) }
+        )
+        return kitData.use { data ->
+            autoLockController.withSystemDialogExemption {
+                emergencyKitPdfExporter.exportPdf(data, suggestedName)
+            }
         }
     }
 
@@ -459,6 +536,10 @@ class VaultSessionManager(
             documentBridge.importKeyFile()
         }
 
+    /** Audit/test helper confirming zero decrypted secrets remain in RAM when locked. */
+    internal fun hasLiveSecretsInMemory(): Boolean =
+        activeVault != null || activeCompositeKey != null
+
     private suspend fun performLockAndWipe(reason: LockReason, biometricInvalidated: Boolean) {
         sessionMutex.withLock {
             wipeActiveSecretsLocked()
@@ -491,4 +572,10 @@ class VaultSessionManager(
         lastLockReason = lastLockReason,
         biometricInvalidatedNotice = biometricInvalidatedNotice
     )
+
+    private fun formatIsoDateFromFileName(fileName: String): String {
+        // `deadbolt-emergency-kit-YYYY-MM-DD.pdf` -> `YYYY-MM-DD`
+        val stem = fileName.removeSuffix(".pdf")
+        return if (stem.length >= 10) stem.takeLast(10) else "UTC"
+    }
 }

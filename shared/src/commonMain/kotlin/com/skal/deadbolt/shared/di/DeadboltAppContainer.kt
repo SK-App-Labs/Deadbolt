@@ -104,6 +104,7 @@ class DeadboltAppContainer(
                 biometricManager = biometricManager,
                 biometricBlobStore = biometricBlobStore,
                 documentBridge = documentBridge,
+                emergencyKitPdfExporter = emergencyKitPdfExporter,
                 backupStateTracker = backupStateTracker,
                 secureClipboard = secureClipboard,
                 autoLockController = autoLockController,

@@ -203,6 +203,19 @@ class KdbxCodec(
     }
 
     /**
+     * Validates outer KDBX 4.x magic, version, cipher, compression, and Argon2 KDF dictionary
+     * without requiring credentials (used to reject non-KDBX files prior to import).
+     */
+    fun inspectHeader(kdbxBytes: ByteArray): KdbxReadMetadata {
+        val header = parseOuterHeader(kdbxBytes)
+        return try {
+            header.metadata
+        } finally {
+            header.wipeSecrets()
+        }
+    }
+
+    /**
      * Verifies outer header integrity, credentials (Header HMAC-SHA-256), all payload block
      * HMACs, outer decryption/padding, GZip decompression, and inner header validity without
      * retaining a live [Vault] in memory.

@@ -67,6 +67,7 @@ class VaultSessionManagerTest {
         biometricBackend: FakeBiometricBackend = FakeBiometricBackend(),
         clipboardBackend: FakeClipboardBackend = FakeClipboardBackend(),
         documentBridge: FakeDocumentBridge = FakeDocumentBridge(),
+        pdfExporter: FakePdfExporter = FakePdfExporter(),
         autoLockController: AutoLockController = AutoLockController(scope, AutoLockConfig())
     ): DeadboltAppContainer {
         val storage = InMemoryAppPrivateStorage()
@@ -76,7 +77,7 @@ class VaultSessionManagerTest {
             biometricBackend = biometricBackend,
             clipboardBackend = clipboardBackend,
             documentBridge = documentBridge,
-            emergencyKitPdfExporter = FakePdfExporter(),
+            emergencyKitPdfExporter = pdfExporter,
             autoLockController = autoLockController,
             cryptoDispatcher = Dispatchers.Unconfined,
             writeOptions = fastWriteOptions,
@@ -91,6 +92,7 @@ class VaultSessionManagerTest {
         val bioBackend = FakeBiometricBackend()
         val clipBackend = FakeClipboardBackend()
         val docBridge = FakeDocumentBridge()
+        val pdfExporter = FakePdfExporter()
         val autoLock = AutoLockController(appScope, AutoLockConfig())
 
         try {
@@ -99,17 +101,25 @@ class VaultSessionManagerTest {
                 biometricBackend = bioBackend,
                 clipboardBackend = clipBackend,
                 documentBridge = docBridge,
+                pdfExporter = pdfExporter,
                 autoLockController = autoLock
             )
             val manager = container.sessionManager
 
-            // 1. Fresh install starts in NeedsOnboarding
+            // 1. Fresh install starts in NeedsOnboarding with zero RAM secrets
             assertIs<VaultSessionState.NeedsOnboarding>(manager.state.value)
+            assertFalse(manager.hasLiveSecretsInMemory())
 
-            // 2. Create vault with Master Password + SecretKey128 + Biometrics
+            // 2. Create vault with Master Password + SecretKey128 + Biometrics & export Emergency Kit PDF
             val pwCreate = SecretChars.wrapCopy("correct horse battery staple".toCharArray())
             val secretKey = SecretKey128.generate()
             val secretKeyCopy = SecretBytes.adopt(secretKey.copyBytes())
+            val kitRes = SecretKey128.format(secretKey).use { formatted ->
+                manager.exportEmergencyKitPdf("Work & Home", formatted)
+            }
+            assertIs<DocumentExportResult.Success>(kitRes)
+            assertEquals("Work & Home", pdfExporter.lastVaultName)
+
             val created = manager.createVault(
                 vaultName = "Work & Home",
                 masterPassword = pwCreate,
@@ -119,6 +129,7 @@ class VaultSessionManagerTest {
             assertTrue(created.isSuccess)
             assertTrue(pwCreate.isDestroyed)
             assertTrue(secretKey.isDestroyed)
+            assertTrue(manager.hasLiveSecretsInMemory())
 
             val unlocked1 = assertIs<VaultSessionState.Unlocked>(manager.state.value)
             assertEquals("Work & Home", unlocked1.vaultSnapshot.databaseName)
@@ -160,6 +171,7 @@ class VaultSessionManagerTest {
 
             // 4. Lock wipes secrets & clipboard and transitions to Locked
             manager.lockNow(LockReason.USER_MANUAL)
+            assertFalse(manager.hasLiveSecretsInMemory())
             assertTrue(clipBackend.cleared)
             assertIs<ClipboardState.Idle>(container.secureClipboard.state.value)
             val locked = assertIs<VaultSessionState.Locked>(manager.state.value)
@@ -172,11 +184,13 @@ class VaultSessionManagerTest {
                 secretKey128 = SecretBytes.adopt(secretKeyCopy.copyBytes())
             )
             assertEquals(UnlockOutcome.WrongCredentials, wrongOutcome)
+            assertFalse(manager.hasLiveSecretsInMemory())
             assertIs<VaultSessionState.Locked>(manager.state.value)
 
             // 6. Biometric unlock works using wrapped 32-byte composite key (without password!)
             val bioOutcome = manager.unlockWithBiometrics()
             assertEquals(UnlockOutcome.Success, bioOutcome)
+            assertTrue(manager.hasLiveSecretsInMemory())
             val unlocked3 = assertIs<VaultSessionState.Unlocked>(manager.state.value)
             assertEquals(1, unlocked3.vaultSnapshot.entryCount)
 
@@ -192,6 +206,7 @@ class VaultSessionManagerTest {
             // 8. Backgrounding auto-locks immediately and wipes active secrets
             autoLock.onAppBackgrounded()
             runCurrent()
+            assertFalse(manager.hasLiveSecretsInMemory())
             val lockedByBg = assertIs<VaultSessionState.Locked>(manager.state.value)
             assertEquals(LockReason.BACKGROUNDED, lockedByBg.lastLockReason)
 
@@ -200,6 +215,7 @@ class VaultSessionManagerTest {
             val invOutcome = manager.unlockWithBiometrics()
             assertEquals(UnlockOutcome.BiometricInvalidated, invOutcome)
             runCurrent()
+            assertFalse(manager.hasLiveSecretsInMemory())
             val lockedInvalidated = assertIs<VaultSessionState.Locked>(manager.state.value)
             assertFalse(lockedInvalidated.hasBiometricBlob)
             assertTrue(lockedInvalidated.biometricInvalidatedNotice)
@@ -213,6 +229,47 @@ class VaultSessionManagerTest {
             assertEquals(UnlockOutcome.Success, recoveryOutcome)
             val recovered = assertIs<VaultSessionState.Unlocked>(manager.state.value)
             assertEquals("GitHub", recovered.vaultSnapshot.entries.single().title)
+        } finally {
+            appScope.cancel()
+        }
+    }
+
+    @Test
+    fun importInitialVaultRejectsCorruptFileAndAcceptsValidKdbx() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val appScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val docBridge = FakeDocumentBridge()
+
+        try {
+            val sourceContainer = buildContainer(scope = appScope, documentBridge = docBridge)
+            val pw = SecretChars.wrapCopy("import-master-pw".toCharArray())
+            assertTrue(sourceContainer.sessionManager.createVault("Imported", pw).isSuccess)
+            assertIs<DocumentExportResult.Success>(sourceContainer.sessionManager.exportBackupViaSaf())
+            val validKdbxBytes = docBridge.lastExportedBytes!!.copyOf()
+
+            val targetBridge = FakeDocumentBridge()
+            val targetContainer = buildContainer(scope = appScope, documentBridge = targetBridge)
+            val targetManager = targetContainer.sessionManager
+            assertIs<VaultSessionState.NeedsOnboarding>(targetManager.state.value)
+
+            // Reject invalid non-KDBX payload
+            targetBridge.nextImportResult = DocumentImportResult.Success("fake.kdbx", "not-kdbx".encodeToByteArray())
+            val badRes = targetManager.importInitialVaultViaSaf()
+            assertTrue(badRes.isFailure)
+            assertIs<VaultSessionState.NeedsOnboarding>(targetManager.state.value)
+
+            // Accept valid KDBX payload -> transitions to Locked and unlocks with original password
+            targetBridge.nextImportResult = DocumentImportResult.Success("backup.kdbx", validKdbxBytes)
+            val goodRes = targetManager.importInitialVaultViaSaf()
+            assertTrue(goodRes.isSuccess)
+            assertIs<VaultSessionState.Locked>(targetManager.state.value)
+
+            val unlock = targetManager.unlockWithCredentials(
+                SecretChars.wrapCopy("import-master-pw".toCharArray())
+            )
+            assertEquals(UnlockOutcome.Success, unlock)
+            val unlocked = assertIs<VaultSessionState.Unlocked>(targetManager.state.value)
+            assertEquals("Imported", unlocked.vaultSnapshot.databaseName)
         } finally {
             appScope.cancel()
         }
@@ -307,6 +364,7 @@ class VaultSessionManagerTest {
 
     private class FakeDocumentBridge : VaultDocumentBridge {
         var lastExportedBytes: ByteArray? = null
+        var nextImportResult: DocumentImportResult = DocumentImportResult.Cancelled
 
         override suspend fun exportEncryptedVault(
             suggestedFileName: String,
@@ -320,16 +378,23 @@ class VaultSessionManagerTest {
         }
 
         override suspend fun importEncryptedVault(maxBytes: Int): DocumentImportResult =
-            DocumentImportResult.Cancelled
+            nextImportResult
 
         override suspend fun importKeyFile(maxBytes: Int): KeyFileImportResult =
             KeyFileImportResult.Cancelled
     }
 
     private class FakePdfExporter : EmergencyKitPdfExporter {
+        var lastVaultName: String? = null
         override suspend fun exportPdf(
             data: EmergencyKitData,
             suggestedFileName: String
-        ): DocumentExportResult = DocumentExportResult.Cancelled
+        ): DocumentExportResult {
+            lastVaultName = data.vaultName
+            return DocumentExportResult.Success(
+                displayName = suggestedFileName,
+                bytesWritten = 1024L
+            )
+        }
     }
 }

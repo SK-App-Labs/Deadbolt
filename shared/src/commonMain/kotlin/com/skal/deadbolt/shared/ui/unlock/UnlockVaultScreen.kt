@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.envelope.SecretKey128
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
-import com.skal.deadbolt.core.crypto.memory.SecretChars
 import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
@@ -52,6 +52,8 @@ import com.skal.deadbolt.shared.session.UnlockOutcome
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.ZeroNetworkBadge
+import com.skal.deadbolt.shared.ui.components.extractSecretChars
+import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import kotlinx.coroutines.launch
@@ -64,8 +66,8 @@ fun UnlockVaultScreen(
 ) {
     val scope = rememberCoroutineScope()
 
-    var masterPassword by remember { mutableStateOf("") }
-    var secretKeyInput by remember { mutableStateOf("") }
+    val masterPasswordState = rememberTextFieldState()
+    val secretKeyState = rememberTextFieldState()
     var showAdvancedFactors by remember { mutableStateOf(false) }
 
     var selectedKeyFileName by remember { mutableStateOf<String?>(null) }
@@ -76,8 +78,8 @@ fun UnlockVaultScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            masterPassword = ""
-            secretKeyInput = ""
+            masterPasswordState.wipeAndClear()
+            secretKeyState.wipeAndClear()
             selectedKeyFileBytes?.close()
             selectedKeyFileBytes = null
         }
@@ -107,21 +109,22 @@ fun UnlockVaultScreen(
     fun submitCredentialsUnlock() {
         if (isUnlocking) return
 
-        val parsedSecretKey: SecretBytes? = if (secretKeyInput.isNotBlank()) {
+        val parsedSecretKey: SecretBytes? = if (secretKeyState.text.isNotEmpty()) {
+            val skChars = secretKeyState.extractSecretChars(clearAfter = false)
             try {
-                SecretChars.adopt(secretKeyInput.toCharArray()).use { sc ->
-                    SecretKey128.parse(sc)
-                }
+                SecretKey128.parse(skChars)
             } catch (e: IllegalArgumentException) {
                 errorMessage = e.message ?: "Invalid 128-bit Secret Key format."
                 return
+            } finally {
+                skChars.close()
             }
         } else {
             null
         }
 
-        val pwChars = if (masterPassword.isNotEmpty()) {
-            SecretChars.adopt(masterPassword.toCharArray())
+        val pwChars = if (masterPasswordState.text.isNotEmpty()) {
+            masterPasswordState.extractSecretChars(clearAfter = false)
         } else {
             null
         }
@@ -134,8 +137,8 @@ fun UnlockVaultScreen(
 
         errorMessage = null
         isUnlocking = true
-        masterPassword = ""
-        secretKeyInput = ""
+        masterPasswordState.wipeAndClear()
+        secretKeyState.wipeAndClear()
 
         scope.launch {
             val outcome = container.sessionManager.unlockWithCredentials(
@@ -261,12 +264,12 @@ fun UnlockVaultScreen(
                         modifier = Modifier.padding(20.dp)
                     ) {
                         SecretPasswordField(
-                            value = masterPassword,
-                            onValueChange = { masterPassword = it },
+                            state = masterPasswordState,
                             label = "Master Password",
                             enabled = !isUnlocking,
                             imeAction = ImeAction.Done,
-                            onDone = ::submitCredentialsUnlock
+                            onKeyboardSubmit = ::submitCredentialsUnlock,
+                            wipeOnDispose = false
                         )
 
                         TextButton(
@@ -285,12 +288,13 @@ fun UnlockVaultScreen(
                         AnimatedVisibility(visible = showAdvancedFactors) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 SecretPasswordField(
-                                    value = secretKeyInput,
-                                    onValueChange = { secretKeyInput = it },
-                                    label = "128-bit Secret Key (DB1-...)",
+                                    state = secretKeyState,
+                                    label = "128-bit Secret Key (Optional)",
+                                    placeholder = "DB1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
                                     enabled = !isUnlocking,
                                     imeAction = ImeAction.Done,
-                                    onDone = ::submitCredentialsUnlock
+                                    onKeyboardSubmit = ::submitCredentialsUnlock,
+                                    wipeOnDispose = false
                                 )
 
                                 Row(

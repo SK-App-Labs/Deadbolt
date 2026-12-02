@@ -23,4 +23,16 @@ object IosDeadboltContainerFactory {
             documentBridge = IosDocumentBridge(),
             emergencyKitPdfExporter = IosEmergencyKitPdfExporter()
         ).also { cached = it }
+
+    fun onSceneBackgrounded() {
+        cached?.autoLockController?.onAppBackgrounded()
+    }
+
+    fun onSceneForegrounded() {
+        cached?.autoLockController?.onAppForegrounded()
+    }
+
+    fun onUserInteraction() {
+        cached?.autoLockController?.onUserInteraction()
+    }
 }

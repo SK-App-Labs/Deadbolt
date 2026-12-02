@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ import com.skal.deadbolt.core.generator.GeneratedSecret
 import com.skal.deadbolt.core.generator.GeneratorPresets
 import com.skal.deadbolt.core.platform.clipboard.ClipboardState
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
+import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.adaptive.WindowWidthClass
@@ -161,7 +163,11 @@ fun AuthenticatedShell(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (activeTab) {
                         AuthenticatedTab.VAULT -> VaultOverviewPane(
-                            unlockedState = unlockedState
+                            unlockedState = unlockedState,
+                            onCopyPassword = { uuid ->
+                                scope.launch { container.sessionManager.copyEntryPassword(uuid) }
+                            },
+                            onNavigateToBackup = { activeTab = AuthenticatedTab.SETTINGS }
                         )
                         AuthenticatedTab.GENERATOR -> QuickGeneratorPane(
                             container = container
@@ -186,9 +192,12 @@ fun AuthenticatedShell(
 @Composable
 private fun VaultOverviewPane(
     unlockedState: VaultSessionState.Unlocked,
+    onCopyPassword: (VaultUuid) -> Unit,
+    onNavigateToBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val snapshot = unlockedState.vaultSnapshot
+    val secColors = DeadboltThemeTokens.securityColors
     val activeEntries = remember(snapshot.entries) {
         snapshot.entries.filterNot { it.inRecycleBin }
     }
@@ -198,6 +207,36 @@ private fun VaultOverviewPane(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
+        item {
+            ZeroNetworkBadge(hardwareTier = unlockedState.hardwareTier)
+        }
+
+        if (unlockedState.backupState.changesSinceLastExport > 0) {
+            item {
+                Surface(
+                    color = secColors.warningContainer,
+                    contentColor = secColors.onWarningContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "${unlockedState.backupState.changesSinceLastExport} change(s) not yet exported",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(onClick = onNavigateToBackup) {
+                            Text("Back Up")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(
@@ -262,19 +301,31 @@ private fun VaultOverviewPane(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(14.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
                     ) {
-                        Text(
-                            text = item.title.ifBlank { "Untitled Entry" },
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        if (item.username.isNotBlank()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
-                                text = item.username,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = item.title.ifBlank { "Untitled Entry" },
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            if (item.username.isNotBlank()) {
+                                Text(
+                                    text = item.username,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onCopyPassword(item.uuid) }) {
+                            Icon(
+                                imageVector = DeadboltIcons.ContentCopy,
+                                contentDescription = "Copy password"
                             )
                         }
                     }
@@ -399,7 +450,7 @@ private fun BackupAndSecurityPane(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        ZeroNetworkBadge()
+        ZeroNetworkBadge(hardwareTier = unlockedState.hardwareTier)
 
         Card(
             colors = CardDefaults.cardColors(
