@@ -26,11 +26,17 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":core:crypto"))
+            implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
+            implementation(libs.androidx.biometric)
+            implementation(libs.androidx.core)
+            implementation(libs.androidx.fragment)
+            implementation(libs.androidx.lifecycle.process)
         }
         iosMain.dependencies {
         }

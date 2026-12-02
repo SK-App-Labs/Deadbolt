@@ -1,0 +1,164 @@
+package com.skal.deadbolt.core.platform.security
+
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+
+data class AutoLockConfig(
+    val lockOnBackground: Boolean = true,
+    val lockOnScreenOff: Boolean = true,
+    val idleTimeoutSeconds: Int = 60,
+    val backgroundGraceSeconds: Int = 0
+) {
+    init {
+        require(idleTimeoutSeconds >= 0) { "idleTimeoutSeconds must be >= 0" }
+        require(backgroundGraceSeconds >= 0) { "backgroundGraceSeconds must be >= 0" }
+    }
+}
+
+enum class LockReason {
+    USER_MANUAL,
+    BACKGROUNDED,
+    SCREEN_OFF,
+    IDLE_TIMEOUT,
+    BIOMETRIC_INVALIDATED
+}
+
+/**
+ * Pure-KMP lifecycle and idle auto-lock state machine.
+ *
+ * Security invariants:
+ * - [onScreenOff] ALWAYS locks immediately when `lockOnScreenOff == true`, even while inside
+ *   [withSystemDialogExemption].
+ * - [withSystemDialogExemption] temporarily suppresses background auto-lock while Android SAF
+ *   (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`) or `BiometricPrompt` is foregrounded,
+ *   restoring normal background protection in `finally` even if the block throws.
+ */
+class AutoLockController(
+    private val scope: CoroutineScope,
+    initialConfig: AutoLockConfig = AutoLockConfig()
+) {
+    private val _lockEvents = MutableSharedFlow<LockReason>(extraBufferCapacity = 8)
+    val lockEvents: SharedFlow<LockReason> = _lockEvents.asSharedFlow()
+
+    @Volatile
+    var config: AutoLockConfig = initialConfig
+        private set
+
+    @Volatile
+    private var vaultUnlocked: Boolean = false
+
+    @Volatile
+    private var systemDialogExemptionDepth: Int = 0
+
+    private var idleJob: Job? = null
+    private var backgroundGraceJob: Job? = null
+
+    val isVaultUnlocked: Boolean
+        get() = vaultUnlocked
+
+    val isSystemDialogExempt: Boolean
+        get() = systemDialogExemptionDepth > 0
+
+    fun updateConfig(newConfig: AutoLockConfig) {
+        config = newConfig
+        if (vaultUnlocked) {
+            restartIdleTimer()
+        }
+    }
+
+    fun setVaultUnlocked(unlocked: Boolean) {
+        vaultUnlocked = unlocked
+        if (unlocked) {
+            backgroundGraceJob?.cancel()
+            backgroundGraceJob = null
+            restartIdleTimer()
+        } else {
+            cancelTimers()
+        }
+    }
+
+    fun onUserInteraction() {
+        if (!vaultUnlocked) return
+        restartIdleTimer()
+    }
+
+    fun onAppBackgrounded() {
+        if (!vaultUnlocked) return
+        if (!config.lockOnBackground) return
+        if (systemDialogExemptionDepth > 0) return
+
+        val grace = config.backgroundGraceSeconds
+        if (grace <= 0) {
+            lockNow(LockReason.BACKGROUNDED)
+        } else {
+            backgroundGraceJob?.cancel()
+            backgroundGraceJob = scope.launch {
+                delay(grace * 1_000L)
+                if (vaultUnlocked && systemDialogExemptionDepth == 0) {
+                    lockNow(LockReason.BACKGROUNDED)
+                }
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        backgroundGraceJob?.cancel()
+        backgroundGraceJob = null
+        if (vaultUnlocked) {
+            restartIdleTimer()
+        }
+    }
+
+    fun onScreenOff() {
+        if (!vaultUnlocked) return
+        if (!config.lockOnScreenOff) return
+        // Screen-off ALWAYS overrides system dialog exemptions!
+        lockNow(LockReason.SCREEN_OFF)
+    }
+
+    fun lockNow(reason: LockReason) {
+        val wasUnlocked = vaultUnlocked
+        vaultUnlocked = false
+        cancelTimers()
+        if (wasUnlocked || reason == LockReason.USER_MANUAL || reason == LockReason.BIOMETRIC_INVALIDATED) {
+            _lockEvents.tryEmit(reason)
+        }
+    }
+
+    suspend fun <T> withSystemDialogExemption(block: suspend () -> T): T {
+        systemDialogExemptionDepth++
+        return try {
+            block()
+        } finally {
+            systemDialogExemptionDepth = (systemDialogExemptionDepth - 1).coerceAtLeast(0)
+        }
+    }
+
+    private fun restartIdleTimer() {
+        idleJob?.cancel()
+        val timeoutSeconds = config.idleTimeoutSeconds
+        if (timeoutSeconds <= 0) {
+            idleJob = null
+            return
+        }
+        idleJob = scope.launch {
+            delay(timeoutSeconds * 1_000L)
+            if (vaultUnlocked) {
+                lockNow(LockReason.IDLE_TIMEOUT)
+            }
+        }
+    }
+
+    private fun cancelTimers() {
+        idleJob?.cancel()
+        idleJob = null
+        backgroundGraceJob?.cancel()
+        backgroundGraceJob = null
+    }
+}
