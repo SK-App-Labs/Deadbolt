@@ -6,6 +6,7 @@ import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.biometrics.BiometricDekCoordinator
 import com.skal.deadbolt.core.platform.biometrics.BiometricPromptSpec
 import com.skal.deadbolt.core.platform.biometrics.BiometricResult
+import com.skal.deadbolt.core.platform.biometrics.BiometricWrappedDek
 import com.skal.deadbolt.core.platform.biometrics.HardwareBiometricBackend
 import com.skal.deadbolt.core.platform.biometrics.HardwareSecurityTier
 import com.skal.deadbolt.core.platform.biometrics.StrongBoxUnavailableSignal
@@ -32,7 +33,7 @@ class BiometricCoordinatorTest {
             // 1. StrongBox available -> records STRONGBOX
             val strongBoxBackend = FakeHardwareBiometricBackend(failStrongBox = false)
             val strongBoxCoord = BiometricDekCoordinator(strongBoxBackend, store)
-            val wrappedStrongBox = assertIs<BiometricResult.Success<*>>(
+            val wrappedStrongBox = assertIs<BiometricResult.Success<BiometricWrappedDek>>(
                 strongBoxCoord.wrapDekWithBiometrics(dek, prompt)
             )
             assertEquals(HardwareSecurityTier.STRONGBOX, store.load()!!.tier)
@@ -54,7 +55,7 @@ class BiometricCoordinatorTest {
             assertIs<BiometricResult.Success<*>>(teeCoord.wrapDekWithBiometrics(dek, prompt))
             assertEquals(HardwareSecurityTier.TEE, store.load()!!.tier)
             assertEquals(listOf(true, false), teeBackend.ensureKeyCalls)
-            assertTrue(wrappedStrongBox.value != null)
+            assertEquals(HardwareSecurityTier.STRONGBOX, wrappedStrongBox.value.tier)
         } finally {
             dek.close()
         }
