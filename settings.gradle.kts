@@ -29,3 +29,7 @@ dependencyResolutionManagement {
 
 include(":androidApp")
 include(":shared")
+include(":core:crypto")
+include(":core:vault")
+include(":core:generator")
+include(":core:platform")
