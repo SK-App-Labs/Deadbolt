@@ -110,9 +110,9 @@ fun ZeroNetworkBadge(
 ) {
     val secColors = DeadboltThemeTokens.securityColors
     val tierSuffix = when (hardwareTier) {
-        HardwareSecurityTier.STRONGBOX -> " • StrongBox"
-        HardwareSecurityTier.TEE -> " • Hardware TEE"
-        HardwareSecurityTier.SECURE_ENCLAVE -> " • Secure Enclave"
+        HardwareSecurityTier.STRONGBOX -> " \u2022 StrongBox"
+        HardwareSecurityTier.TEE -> " \u2022 Hardware TEE"
+        HardwareSecurityTier.SECURE_ENCLAVE -> " \u2022 Secure Enclave"
         else -> ""
     }
     Surface(
@@ -132,7 +132,7 @@ fun ZeroNetworkBadge(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "100% Offline • Zero Network Permission$tierSuffix",
+                text = "100% Offline \u2022 Zero Network Permission$tierSuffix",
                 style = MaterialTheme.typography.labelMedium
             )
         }
@@ -176,7 +176,7 @@ fun ClipboardCountdownBanner(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Copied ${active.label} • Clearing in ${active.remainingSeconds}s",
+                        text = "Copied ${active.label} \u2022 Clearing in ${active.remainingSeconds}s",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -359,6 +359,6 @@ private fun warningMessage(warning: StrengthWarning): String = when (warning) {
     StrengthWarning.REPEATED_SEQUENCE -> "Avoid repeated characters."
     StrengthWarning.ALPHABETICAL_OR_NUMERIC_SEQUENCE -> "Avoid sequential letters or numbers."
     StrengthWarning.KEYBOARD_WALK -> "Avoid predictable keyboard patterns."
-    StrengthWarning.SINGLE_CHARACTER_CLASS -> "Mix uppercase, lowercase, digits, or symbols — or use Diceware words."
+    StrengthWarning.SINGLE_CHARACTER_CLASS -> "Mix uppercase, lowercase, digits, or symbols \u2014 or use Diceware words."
     StrengthWarning.COMMON_WEAK_PATTERN -> "Avoid common dictionary words or predictable patterns."
 }

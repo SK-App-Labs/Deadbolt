@@ -109,7 +109,7 @@ fun UnlockVaultScreen(
     fun submitCredentialsUnlock() {
         if (isUnlocking) return
 
-        val parsedSecretKey: SecretBytes? = if (secretKeyState.text.isNotEmpty()) {
+        val parsedSecretKey: SecretBytes? = if (secretKeyState.text.any { !it.isWhitespace() }) {
             val skChars = secretKeyState.extractSecretChars(clearAfter = false)
             try {
                 SecretKey128.parse(skChars)
@@ -138,7 +138,6 @@ fun UnlockVaultScreen(
         errorMessage = null
         isUnlocking = true
         masterPasswordState.wipeAndClear()
-        secretKeyState.wipeAndClear()
 
         scope.launch {
             val outcome = container.sessionManager.unlockWithCredentials(
@@ -148,6 +147,7 @@ fun UnlockVaultScreen(
             )
             isUnlocking = false
             if (outcome is UnlockOutcome.Success) {
+                secretKeyState.wipeAndClear()
                 selectedKeyFileBytes?.close()
                 selectedKeyFileBytes = null
                 selectedKeyFileName = null

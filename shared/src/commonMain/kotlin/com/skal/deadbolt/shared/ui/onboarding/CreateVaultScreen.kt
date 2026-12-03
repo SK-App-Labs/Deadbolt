@@ -117,14 +117,16 @@ fun CreateVaultScreen(
     }
 
     LaunchedEffect(masterPasswordState) {
-        snapshotFlow { masterPasswordState.text.length }.collectLatest { len ->
-            if (len == 0) {
-                strengthReport = null
+        snapshotFlow {
+            val seq = masterPasswordState.text
+            if (seq.isEmpty()) {
+                null
             } else {
-                masterPasswordState.extractSecretChars(clearAfter = false).use { chars ->
-                    strengthReport = PasswordStrengthEvaluator.evaluate(chars)
-                }
+                val chars = CharArray(seq.length) { idx -> seq[idx] }
+                SecretChars.adopt(chars).use { PasswordStrengthEvaluator.evaluate(it) }
             }
+        }.collectLatest { report ->
+            strengthReport = report
         }
     }
 
@@ -168,9 +170,6 @@ fun CreateVaultScreen(
         val desiredName = vaultName
         val desiredBiometrics = enableBiometrics && biometricsSupported
 
-        masterPasswordState.wipeAndClear()
-        confirmPasswordState.wipeAndClear()
-
         scope.launch {
             val result = container.sessionManager.createVault(
                 vaultName = desiredName,
@@ -179,15 +178,17 @@ fun CreateVaultScreen(
                 keyFileBytes = keyFileCopy,
                 enableBiometrics = desiredBiometrics
             )
-            isCreating = false
-            result.onSuccess {
+            if (result.isSuccess) {
+                masterPasswordState.wipeAndClear()
+                confirmPasswordState.wipeAndClear()
                 clearSecretKey()
                 selectedKeyFileBytes?.close()
                 selectedKeyFileBytes = null
                 selectedKeyFileName = null
-            }.onFailure { err ->
-                errorMessage = err.message ?: "Failed to create encrypted vault."
+            } else {
+                errorMessage = result.exceptionOrNull()?.message ?: "Failed to create encrypted vault."
             }
+            isCreating = false
         }
     }
 
@@ -255,7 +256,7 @@ fun CreateVaultScreen(
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
-                            text = "KDBX 4.1 • Argon2id • Zero Cloud",
+                            text = "KDBX 4.1 \u2022 Argon2id \u2022 Zero Cloud",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -567,7 +568,7 @@ fun CreateVaultScreen(
                                     style = DeadboltTypography.secretKeyMonospace
                                 )
                                 Text(
-                                    text = "The Emergency Kit PDF includes this Secret Key — it NEVER includes your Master Password.",
+                                    text = "The Emergency Kit PDF includes this Secret Key \u2014 it NEVER includes your Master Password.",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = secColors.onWarningContainer
                                 )

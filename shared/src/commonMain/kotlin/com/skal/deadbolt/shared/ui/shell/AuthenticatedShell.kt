@@ -254,7 +254,7 @@ private fun VaultOverviewPane(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "${snapshot.entryCount} entries • ${snapshot.groupCount} groups • ${snapshot.recycleBinCount} in Recycle Bin",
+                        text = "${snapshot.entryCount} entries \u2022 ${snapshot.groupCount} groups \u2022 ${snapshot.recycleBinCount} in Recycle Bin",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -392,7 +392,7 @@ private fun QuickGeneratorPane(
                     )
                 }
                 Text(
-                    text = "${currentGenerated.strengthTier.name.replace('_', ' ')} • ${currentGenerated.entropyBits.toInt()} bits entropy",
+                    text = "${currentGenerated.strengthTier.name.replace('_', ' ')} \u2022 ${currentGenerated.entropyBits.toInt()} bits entropy",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

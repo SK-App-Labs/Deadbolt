@@ -214,15 +214,20 @@ class VaultSessionManager(
             is DocumentImportResult.Success -> {
                 val bytes = importRes.bytes
                 try {
-                    withContext(cryptoDispatcher) {
-                        codec.inspectHeader(bytes)
-                        vaultStorage.writeAtomically(bytes) { written ->
-                            codec.inspectHeader(written)
-                        }
-                    }
-                    biometricBlobStore.clear()
-                    backupStateTracker.reset()
                     sessionMutex.withLock {
+                        if (_state.value !is VaultSessionState.NeedsOnboarding) {
+                            return Result.failure(
+                                IllegalStateException("A local vault already exists. Use Diff & Merge to import.")
+                            )
+                        }
+                        withContext(cryptoDispatcher) {
+                            codec.inspectHeader(bytes)
+                            vaultStorage.writeAtomically(bytes) { written ->
+                                codec.inspectHeader(written)
+                            }
+                        }
+                        biometricBlobStore.clear()
+                        backupStateTracker.reset()
                         wipeActiveSecretsLocked()
                         autoLockController.setVaultUnlocked(false)
                         _state.value = buildLockedState(
@@ -262,7 +267,7 @@ class VaultSessionManager(
         val now = clockEpochSeconds()
         val suggestedName = BackupFileNaming.formatEmergencyKitFileName(now)
         val kdfSummary = "Argon2id (${writeOptions.kdfParams.memoryKiB / 1024} MiB, " +
-            "${writeOptions.kdfParams.iterations} iter, ${writeOptions.kdfParams.parallelism} lane) • KDBX 4.1"
+            "${writeOptions.kdfParams.iterations} iter, ${writeOptions.kdfParams.parallelism} lane) \u2022 KDBX 4.1"
         val kitData = EmergencyKitData(
             vaultName = vaultName.trim().ifEmpty { "Personal Vault" },
             generatedDateIso = formatIsoDateFromFileName(suggestedName),

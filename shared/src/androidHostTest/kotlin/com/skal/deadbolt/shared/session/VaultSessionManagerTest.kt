@@ -270,6 +270,12 @@ class VaultSessionManagerTest {
             assertEquals(UnlockOutcome.Success, unlock)
             val unlocked = assertIs<VaultSessionState.Unlocked>(targetManager.state.value)
             assertEquals("Imported", unlocked.vaultSnapshot.databaseName)
+
+            // Reject import when a vault already exists (must not overwrite active vault)
+            targetBridge.nextImportResult = DocumentImportResult.Success("second.kdbx", validKdbxBytes)
+            val duplicateImport = targetManager.importInitialVaultViaSaf()
+            assertTrue(duplicateImport.isFailure)
+            assertIs<VaultSessionState.Unlocked>(targetManager.state.value)
         } finally {
             appScope.cancel()
         }
