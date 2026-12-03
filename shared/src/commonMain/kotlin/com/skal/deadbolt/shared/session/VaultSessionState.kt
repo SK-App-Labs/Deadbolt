@@ -2,6 +2,7 @@ package com.skal.deadbolt.shared.session
 
 import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.biometrics.HardwareSecurityTier
+import com.skal.deadbolt.core.platform.security.AutoLockConfig
 import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.BackupState
 import com.skal.deadbolt.core.vault.model.EntryCategory
@@ -11,7 +12,7 @@ import com.skal.deadbolt.core.vault.model.VaultUuid
 
 /**
  * Redacted, UI-safe metadata summary of a vault entry.
- * NEVER contains passwords, TOTP URIs, protected custom fields, or binary attachment bytes.
+ * NEVER contains passwords, TOTP URIs, protected custom fields, notes, or binary attachment bytes.
  */
 data class EntryListItem(
     val uuid: VaultUuid,
@@ -22,8 +23,14 @@ data class EntryListItem(
     val tags: List<String>,
     val hasOtp: Boolean,
     val lastModifiedEpochSeconds: Long,
-    val inRecycleBin: Boolean
+    val inRecycleBin: Boolean,
+    val hasNotes: Boolean = false,
+    val historyCount: Int = 0,
+    val customFieldCount: Int = 0,
+    val createdEpochSeconds: Long = lastModifiedEpochSeconds
 )
+
+typealias VaultEntryCardItem = EntryListItem
 
 /**
  * Redacted, UI-safe metadata summary of the currently unlocked vault.
@@ -36,6 +43,39 @@ data class VaultUiSummary(
     val groupCount: Int,
     val entries: List<EntryListItem>
 ) {
+    fun filterEntries(
+        query: String,
+        filter: VaultFilterChip
+    ): List<EntryListItem> {
+        val cleanQuery = query.trim()
+        val targetCategory = filter.toCategoryOrNull()
+
+        return entries
+            .asSequence()
+            .filter { item ->
+                if (filter == VaultFilterChip.RECYCLE_BIN) {
+                    item.inRecycleBin
+                } else {
+                    !item.inRecycleBin && (targetCategory == null || item.category == targetCategory)
+                }
+            }
+            .filter { item ->
+                if (cleanQuery.isEmpty()) {
+                    true
+                } else {
+                    item.title.contains(cleanQuery, ignoreCase = true) ||
+                        item.username.contains(cleanQuery, ignoreCase = true) ||
+                        item.url.contains(cleanQuery, ignoreCase = true) ||
+                        item.tags.any { tag -> tag.contains(cleanQuery, ignoreCase = true) }
+                }
+            }
+            .sortedWith(
+                compareBy<EntryListItem> { it.title.lowercase() }
+                    .thenByDescending { it.lastModifiedEpochSeconds }
+            )
+            .toList()
+    }
+
     companion object {
         fun fromVault(vault: Vault): VaultUiSummary {
             val recycleBinUuid = vault.meta.recycleBinUuid
@@ -60,7 +100,11 @@ data class VaultUiSummary(
                     tags = entry.tags,
                     hasOtp = entry.otpUri != null,
                     lastModifiedEpochSeconds = entry.times.lastModificationTime,
-                    inRecycleBin = inBin
+                    inRecycleBin = inBin,
+                    hasNotes = entry.notes.isNotBlank(),
+                    historyCount = entry.history.size,
+                    customFieldCount = entry.customFields.size,
+                    createdEpochSeconds = entry.times.creationTime
                 )
             }
 
@@ -91,7 +135,10 @@ sealed interface VaultSessionState {
     data class Unlocked(
         val vaultSnapshot: VaultUiSummary,
         val backupState: BackupState,
-        val hardwareTier: HardwareSecurityTier?
+        val hardwareTier: HardwareSecurityTier?,
+        val autoLockConfig: AutoLockConfig = AutoLockConfig(),
+        val generatorHistory: List<GeneratorHistoryItemSummary> = emptyList(),
+        val pendingImport: PendingImportUiState? = null
     ) : VaultSessionState
 }
 

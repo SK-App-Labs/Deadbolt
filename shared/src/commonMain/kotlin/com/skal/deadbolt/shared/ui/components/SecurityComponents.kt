@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -214,7 +215,8 @@ fun SecretPasswordField(
     enabled: Boolean = true,
     imeAction: ImeAction = ImeAction.Done,
     onKeyboardSubmit: (() -> Unit)? = null,
-    wipeOnDispose: Boolean = true
+    wipeOnDispose: Boolean = true,
+    trailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var revealed by remember { mutableStateOf(false) }
 
@@ -279,6 +281,7 @@ fun SecretPasswordField(
                             .padding(vertical = 8.dp)
                     )
                 }
+                trailingActions?.invoke(this)
                 IconButton(onClick = { revealed = !revealed }, enabled = enabled) {
                     Icon(
                         imageVector = if (revealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,

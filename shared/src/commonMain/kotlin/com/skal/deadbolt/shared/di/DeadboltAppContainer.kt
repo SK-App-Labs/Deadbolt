@@ -20,6 +20,7 @@ import com.skal.deadbolt.core.vault.kdbx.KdbxCodec
 import com.skal.deadbolt.core.vault.kdbx.KdbxWriteOptions
 import com.skal.deadbolt.core.vault.storage.AtomicFileStorage
 import com.skal.deadbolt.shared.currentEpochSeconds
+import com.skal.deadbolt.shared.session.AutoLockConfigStore
 import com.skal.deadbolt.shared.session.VaultSessionManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,7 @@ class DeadboltAppContainer(
     val appScope: CoroutineScope,
     val privateStorage: AppPrivateStorage,
     val autoLockController: AutoLockController,
+    val autoLockConfigStore: AutoLockConfigStore,
     val secureClipboard: SecureClipboard,
     val biometricBlobStore: BiometricBlobStore,
     val biometricManager: HardwareBiometricManager,
@@ -85,6 +87,13 @@ class DeadboltAppContainer(
             writeOptions: KdbxWriteOptions = KdbxWriteOptions(),
             clockEpochSeconds: () -> Long = ::currentEpochSeconds
         ): DeadboltAppContainer {
+            val autoLockConfigPath = AutoLockConfigStore.deriveSiblingPath(privateStorage.backupStatePath)
+            val autoLockConfigByteStore = privateStorage.createByteStore(autoLockConfigPath)
+            val autoLockConfigStore = AutoLockConfigStore(autoLockConfigByteStore)
+            if (autoLockConfigByteStore.exists()) {
+                autoLockController.updateConfig(autoLockConfigStore.load())
+            }
+
             val secureClipboard = SecureClipboard(clipboardBackend, appScope)
             val biometricBlobStore = AtomicBiometricBlobStore(
                 privateStorage.createByteStore(privateStorage.biometricDekBlobPath)
@@ -109,6 +118,7 @@ class DeadboltAppContainer(
                 secureClipboard = secureClipboard,
                 autoLockController = autoLockController,
                 scope = appScope,
+                autoLockConfigStore = autoLockConfigStore,
                 cryptoDispatcher = cryptoDispatcher,
                 writeOptions = writeOptions,
                 clockEpochSeconds = clockEpochSeconds
@@ -118,6 +128,7 @@ class DeadboltAppContainer(
                 appScope = appScope,
                 privateStorage = privateStorage,
                 autoLockController = autoLockController,
+                autoLockConfigStore = autoLockConfigStore,
                 secureClipboard = secureClipboard,
                 biometricBlobStore = biometricBlobStore,
                 biometricManager = biometricManager,
