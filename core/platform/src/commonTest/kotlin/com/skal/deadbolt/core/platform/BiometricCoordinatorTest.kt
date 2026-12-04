@@ -69,7 +69,9 @@ class BiometricCoordinatorTest {
         val dek = SecretBytes.wrapCopy(ByteArray(32) { 0x5A })
 
         try {
-            assertIs<BiometricResult.Success<*>>(coordinator.wrapDekWithBiometrics(dek, prompt))
+            val wrapped = assertIs<BiometricResult.Success<BiometricWrappedDek>>(
+                coordinator.wrapDekWithBiometrics(dek, prompt)
+            )
             assertTrue(coordinator.hasStoredBiometricDek())
 
             // Simulate user adding a new fingerprint -> KeyPermanentlyInvalidated
@@ -78,7 +80,7 @@ class BiometricCoordinatorTest {
             assertEquals(BiometricResult.KeyPermanentlyInvalidated, result)
             assertFalse(coordinator.hasStoredBiometricDek())
             assertNull(store.load())
-            assertTrue(prompt.keyAlias in backend.deletedAliases)
+            assertTrue(wrapped.value.keyAlias in backend.deletedAliases)
         } finally {
             dek.close()
         }
@@ -104,7 +106,15 @@ class BiometricCoordinatorTest {
     private class InMemoryAtomicByteStore : AtomicByteStore {
         private var data: ByteArray? = null
         override fun readAllBytes(): ByteArray? = data?.copyOf()
-        override fun writeAtomic(bytes: ByteArray) { data = bytes.copyOf() }
+        override fun writeAtomic(bytes: ByteArray, verifyBeforeCommit: (ByteArray) -> Unit) {
+            val copy = bytes.copyOf()
+            try {
+                verifyBeforeCommit(copy)
+            } finally {
+                copy.fill(0)
+            }
+            data = bytes.copyOf()
+        }
         override fun delete() { data = null }
         override fun exists(): Boolean = data != null
     }

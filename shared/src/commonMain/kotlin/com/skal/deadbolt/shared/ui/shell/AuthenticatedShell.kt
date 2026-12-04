@@ -58,6 +58,7 @@ import com.skal.deadbolt.shared.ui.backup.RemoteBackupUnlockSheet
 import com.skal.deadbolt.shared.ui.backup.VaultDiffMergeScreen
 import com.skal.deadbolt.shared.ui.backup.formatMergeSummaryMessage
 import com.skal.deadbolt.shared.ui.components.ClipboardCountdownBanner
+import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.generator.GeneratorHistoryBottomSheet
 import com.skal.deadbolt.shared.ui.generator.GeneratorScreen
 import com.skal.deadbolt.shared.ui.settings.ChangeMasterPasswordScreen
@@ -136,6 +137,23 @@ fun AuthenticatedShell(
             activeTab == AuthenticatedTab.VAULT &&
             vaultRoute !is VaultRoute.List
     val showShellChrome = !showChangeMasterPassword && !isMergeReviewRoute && !isCompactVaultSubScreen
+
+    PlatformBackHandler(
+        enabled = pendingImport is PendingImportUiState.ReadyToMerge ||
+            showChangeMasterPassword ||
+            (activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail) ||
+            activeTab != AuthenticatedTab.VAULT
+    ) {
+        container.autoLockController.onUserInteraction()
+        when {
+            pendingImport is PendingImportUiState.ReadyToMerge ->
+                scope.launch { container.sessionManager.cancelPendingImport() }
+            showChangeMasterPassword -> showChangeMasterPassword = false
+            activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail ->
+                vaultRoute = VaultRoute.List
+            activeTab != AuthenticatedTab.VAULT -> activeTab = AuthenticatedTab.VAULT
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         when {

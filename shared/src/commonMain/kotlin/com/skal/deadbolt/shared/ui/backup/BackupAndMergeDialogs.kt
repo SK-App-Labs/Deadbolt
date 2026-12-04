@@ -302,7 +302,7 @@ fun RemoteBackupUnlockSheet(
             }
 
             Text(
-                text = "${state.displayName} (${state.sizeBytes / 1024} KiB). Enter the backup credentials to preview entry differences before merging.",
+                text = "${state.displayName} (${DisplayFormatting.formatByteSize(state.sizeBytes.toLong())}). Enter the backup credentials to preview entry differences before merging.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -527,22 +527,31 @@ fun VaultDiffMergeScreen(
                     )
                 },
                 actions = {
-                    Button(
-                        onClick = ::submitMerge,
-                        enabled = !isMerging && diff.hasChanges,
-                        colors = deadboltPrimaryButtonColors(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        if (isMerging) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                    if (diff.hasChanges) {
+                        Button(
+                            onClick = ::submitMerge,
+                            enabled = !isMerging,
+                            colors = deadboltPrimaryButtonColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            if (isMerging) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isMerging) "Merging..." else "Apply Merge")
                         }
-                        Text(if (isMerging) "Merging..." else "Apply Merge")
+                    } else {
+                        TextButton(
+                            onClick = onCancel,
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            Text("Done")
+                        }
                     }
                 }
             )
@@ -594,7 +603,7 @@ fun VaultDiffMergeScreen(
                         modifier = Modifier.weight(1f)
                     )
                     DiffCountBadge(
-                        label = "!${diff.conflicts.size} Conflicts",
+                        label = "!${diff.conflicts.size} ${if (diff.conflicts.size == 1) "Conflict" else "Conflicts"}",
                         containerColor = secColors.warningContainer,
                         contentColor = secColors.onWarningContainer,
                         modifier = Modifier.weight(1f)
@@ -635,7 +644,7 @@ fun VaultDiffMergeScreen(
                     DiffSectionCard("New Entries From Backup", diff.addedEntries)
                 }
                 if (diff.updatedEntries.isNotEmpty()) {
-                    DiffSectionCard("Fast-Forward Updates", diff.updatedEntries)
+                    DiffSectionCard("Updated Entries", diff.updatedEntries)
                 }
                 if (diff.deletedEntries.isNotEmpty()) {
                     DiffSectionCard("Deleted Remotely", diff.deletedEntries)
@@ -661,7 +670,7 @@ fun VaultDiffMergeScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(84.dp))
         }
     }
 }
@@ -785,7 +794,9 @@ fun formatMergeSummaryMessage(summary: MergeSummary): String {
         if (summary.addedCount > 0) add("${summary.addedCount} added")
         if (summary.updatedCount > 0) add("${summary.updatedCount} updated")
         if (summary.deletedCount > 0) add("${summary.deletedCount} deleted")
-        if (summary.resolvedConflictsCount > 0) add("${summary.resolvedConflictsCount} conflicts resolved")
+        if (summary.resolvedConflictsCount > 0) {
+            add("${DisplayFormatting.formatConflicts(summary.resolvedConflictsCount)} resolved")
+        }
     }
     return if (parts.isEmpty()) {
         "Merge completed."

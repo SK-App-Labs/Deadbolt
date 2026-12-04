@@ -210,6 +210,9 @@ class VaultSessionManagerTest {
             val lockedByBg = assertIs<VaultSessionState.Locked>(manager.state.value)
             assertEquals(LockReason.BACKGROUNDED, lockedByBg.lastLockReason)
 
+            // User returns to foreground before attempting unlock again
+            autoLock.onAppForegrounded()
+
             // 9. Biometric key invalidation clears stored blob + raises notice
             bioBackend.simulateInvalidatedOnDecrypt = true
             val invOutcome = manager.unlockWithBiometrics()
@@ -284,7 +287,13 @@ class VaultSessionManagerTest {
     private class InMemoryByteStore : AtomicByteStore {
         private var data: ByteArray? = null
         override fun readAllBytes(): ByteArray? = data?.copyOf()
-        override fun writeAtomic(bytes: ByteArray) {
+        override fun writeAtomic(bytes: ByteArray, verifyBeforeCommit: (ByteArray) -> Unit) {
+            val copy = bytes.copyOf()
+            try {
+                verifyBeforeCommit(copy)
+            } finally {
+                copy.fill(0)
+            }
             data = bytes.copyOf()
         }
         override fun delete() {

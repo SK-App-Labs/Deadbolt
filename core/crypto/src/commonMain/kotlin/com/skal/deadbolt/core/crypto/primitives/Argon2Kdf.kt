@@ -21,7 +21,8 @@ data class Argon2Params(
     val memoryKiB: Int,
     val iterations: Int,
     val parallelism: Int,
-    val outputLengthBytes: Int = DEFAULT_OUTPUT_LENGTH_BYTES
+    val outputLengthBytes: Int = DEFAULT_OUTPUT_LENGTH_BYTES,
+    val version: Int = VERSION_13
 ) {
     init {
         require(memoryKiB >= MIN_MEMORY_KIB) {
@@ -39,6 +40,9 @@ data class Argon2Params(
         require(outputLengthBytes >= MIN_OUTPUT_LENGTH_BYTES) {
             "Argon2 outputLengthBytes must be >= $MIN_OUTPUT_LENGTH_BYTES, got $outputLengthBytes"
         }
+        require(version == VERSION_13 || version == VERSION_10) {
+            "Unsupported Argon2 version: 0x${version.toString(16)}"
+        }
     }
 
     companion object {
@@ -48,6 +52,8 @@ data class Argon2Params(
         const val MIN_SALT_LENGTH_BYTES: Int = 16
         const val MIN_OUTPUT_LENGTH_BYTES: Int = 4
         const val DEFAULT_OUTPUT_LENGTH_BYTES: Int = 32
+        const val VERSION_10: Int = 0x10
+        const val VERSION_13: Int = 0x13
 
         /**
          * Default mobile-tuned Argon2id profile: 32 MiB memory (safe for iOS AutoFill extension
@@ -58,7 +64,8 @@ data class Argon2Params(
             memoryKiB = 32_768,
             iterations = 3,
             parallelism = 1,
-            outputLengthBytes = DEFAULT_OUTPUT_LENGTH_BYTES
+            outputLengthBytes = DEFAULT_OUTPUT_LENGTH_BYTES,
+            version = VERSION_13
         )
     }
 }

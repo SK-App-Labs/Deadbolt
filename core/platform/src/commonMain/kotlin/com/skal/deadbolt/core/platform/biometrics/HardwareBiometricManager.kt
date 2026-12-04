@@ -1,6 +1,7 @@
 package com.skal.deadbolt.core.platform.biometrics
 
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
+import com.skal.deadbolt.core.crypto.random.platformSecureRandom
 import com.skal.deadbolt.core.platform.PlatformSecurityContract
 import com.skal.deadbolt.core.platform.storage.AtomicByteStore
 
@@ -108,8 +109,14 @@ class BiometricDekCoordinator(
     fun hasStoredBiometricDek(): Boolean = blobStore.load() != null
 
     fun clearStoredBiometricDek(keyAlias: String = BiometricPromptSpec.DEFAULT_KEY_ALIAS) {
+        val storedAlias = blobStore.load()?.keyAlias
         blobStore.clear()
-        backend.deleteKey(keyAlias)
+        if (storedAlias != null) {
+            backend.deleteKey(storedAlias)
+        }
+        if (storedAlias != keyAlias) {
+            backend.deleteKey(keyAlias)
+        }
     }
 
     override suspend fun wrapDekWithBiometrics(
@@ -121,11 +128,17 @@ class BiometricDekCoordinator(
             return BiometricResult.HardwareUnavailable("Biometrics unavailable: $availability")
         }
 
+        val previousAlias = blobStore.load()?.keyAlias
+        val suffix = platformSecureRandom().nextBytes(8).joinToString("") { b ->
+            ((b.toInt() and 0xFF) + 0x100).toString(16).substring(1)
+        }
+        val stagedAlias = "${promptInfo.keyAlias}_$suffix"
+
         val tier = try {
-            backend.ensureKey(promptInfo.keyAlias, preferStrongBox = true)
+            backend.ensureKey(stagedAlias, preferStrongBox = true)
         } catch (_: StrongBoxUnavailableSignal) {
             try {
-                backend.ensureKey(promptInfo.keyAlias, preferStrongBox = false)
+                backend.ensureKey(stagedAlias, preferStrongBox = false)
             } catch (e: Throwable) {
                 return BiometricResult.HardwareUnavailable(e.message ?: "Hardware keystore unavailable.")
             }
@@ -135,26 +148,41 @@ class BiometricDekCoordinator(
 
         val plainCopy = dek.copyBytes()
         return try {
-            when (val enc = backend.promptAndEncrypt(promptInfo.keyAlias, tier, plainCopy, promptInfo)) {
+            when (val enc = backend.promptAndEncrypt(stagedAlias, tier, plainCopy, promptInfo)) {
                 is BiometricResult.Success -> {
                     val (iv, ctWithTag) = enc.value
                     val wrapped = BiometricWrappedDek(
-                        keyAlias = promptInfo.keyAlias,
+                        keyAlias = stagedAlias,
                         tier = tier,
                         iv = iv,
                         ciphertextWithTag = ctWithTag
                     )
                     blobStore.save(wrapped)
+                    if (previousAlias != null && previousAlias != stagedAlias) {
+                        runCatching { backend.deleteKey(previousAlias) }
+                    }
                     BiometricResult.Success(wrapped)
                 }
                 is BiometricResult.KeyPermanentlyInvalidated -> {
-                    handleInvalidation(promptInfo.keyAlias)
+                    runCatching { backend.deleteKey(stagedAlias) }
                     BiometricResult.KeyPermanentlyInvalidated
                 }
-                is BiometricResult.Cancelled -> BiometricResult.Cancelled
-                is BiometricResult.HardwareUnavailable -> enc
-                is BiometricResult.Lockout -> enc
-                is BiometricResult.Error -> enc
+                is BiometricResult.Cancelled -> {
+                    runCatching { backend.deleteKey(stagedAlias) }
+                    BiometricResult.Cancelled
+                }
+                is BiometricResult.HardwareUnavailable -> {
+                    runCatching { backend.deleteKey(stagedAlias) }
+                    enc
+                }
+                is BiometricResult.Lockout -> {
+                    runCatching { backend.deleteKey(stagedAlias) }
+                    enc
+                }
+                is BiometricResult.Error -> {
+                    runCatching { backend.deleteKey(stagedAlias) }
+                    enc
+                }
             }
         } finally {
             plainCopy.fill(0)

@@ -129,7 +129,38 @@ object VaultMerger {
                 }
 
                 localEntry != null && remoteEntry != null -> {
-                    if (entriesEquivalent(local, localEntry, remote, remoteEntry)) {
+                    val localInTrash = isEntryInRecycleBin(local, localEntries.getValue(uuid).first)
+                    val remoteInTrash = isEntryInRecycleBin(remote, remoteEntries.getValue(uuid).first)
+                    val locationDiffers = localInTrash != remoteInTrash
+                    val contentEquivalent = entriesEquivalent(local, localEntry, remote, remoteEntry)
+
+                    if (contentEquivalent && !locationDiffers) {
+                        continue
+                    }
+
+                    if (contentEquivalent && locationDiffers) {
+                        val localLocTime = maxOf(
+                            localEntry.times.locationChanged,
+                            localEntry.times.lastModificationTime
+                        )
+                        val remoteLocTime = maxOf(
+                            remoteEntry.times.locationChanged,
+                            remoteEntry.times.lastModificationTime
+                        )
+                        when {
+                            remoteLocTime > localLocTime -> fastForwardUpdates.add(uuid)
+                            localLocTime > remoteLocTime -> Unit // Local move is newer
+                            else -> conflicts.add(
+                                EntryConflict(
+                                    uuid = uuid,
+                                    localTitle = localEntry.title,
+                                    remoteTitle = remoteEntry.title,
+                                    localLastModified = localLocTime,
+                                    remoteLastModified = remoteLocTime,
+                                    changedFields = setOf("Location")
+                                )
+                            )
+                        }
                         continue
                     }
 
@@ -142,13 +173,21 @@ object VaultMerger {
                             fastForwardUpdates.add(uuid)
                         }
                         localHasRemoteAncestor -> {
-                            // Remote's exact version is already archived in local's history
-                            // (covers both strictly newer local edits and KEEP_LOCAL_ARCHIVE_REMOTE idempotency).
+                            // Remote's exact version is already archived in local's history,
+                            // unless remote moved the entry to/from Recycle Bin more recently.
+                            if (locationDiffers &&
+                                remoteEntry.times.locationChanged > localEntry.times.locationChanged
+                            ) {
+                                fastForwardUpdates.add(uuid)
+                            }
                         }
                         else -> {
                             val alreadyDuplicated = existingConflictCopiesByOrigin[uuid.toHexString()]
                                 ?.any { copy -> conflictCopyMatchesRemote(local, copy, remote, remoteEntry) } == true
                             if (!alreadyDuplicated) {
+                                val fields = computeChangedFields(local, localEntry, remote, remoteEntry).let { base ->
+                                    if (locationDiffers) base + "Location" else base
+                                }
                                 conflicts.add(
                                     EntryConflict(
                                         uuid = uuid,
@@ -156,7 +195,7 @@ object VaultMerger {
                                         remoteTitle = remoteEntry.title,
                                         localLastModified = localEntry.times.lastModificationTime,
                                         remoteLastModified = remoteEntry.times.lastModificationTime,
-                                        changedFields = computeChangedFields(local, localEntry, remote, remoteEntry)
+                                        changedFields = fields
                                     )
                                 )
                             }
@@ -287,7 +326,11 @@ object VaultMerger {
                 extraSnapshot = null,
                 maxHistory = maxHistory
             )
-            val targetParent = if (remote.rootGroup.findGroup(remoteParent) != null) {
+            val remoteLocTime = maxOf(remoteEntry.times.locationChanged, remoteEntry.times.lastModificationTime)
+            val localLocTime = maxOf(localEntry.times.locationChanged, localEntry.times.lastModificationTime)
+            val targetParent = if (remote.rootGroup.findGroup(remoteParent) != null &&
+                remoteLocTime >= localLocTime
+            ) {
                 mapRemoteParentUuid(remoteParent)
             } else {
                 localParent
@@ -304,8 +347,16 @@ object VaultMerger {
         for (conflict in diffResult.conflicts) {
             val mode = resolutions[conflict.uuid] ?: ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER
             val (localParent, localEntry) = localEntries.getValue(conflict.uuid)
-            val (_, remoteEntry) = remoteEntries.getValue(conflict.uuid)
+            val (remoteParent, remoteEntry) = remoteEntries.getValue(conflict.uuid)
             val remappedRemote = remapEntryAttachments(remoteEntry)
+            val remoteWinningParent = if (remote.rootGroup.findGroup(remoteParent) != null &&
+                maxOf(remappedRemote.times.locationChanged, remappedRemote.times.lastModificationTime) >=
+                maxOf(localEntry.times.locationChanged, localEntry.times.lastModificationTime)
+            ) {
+                mapRemoteParentUuid(remoteParent)
+            } else {
+                localParent
+            }
 
             when (mode) {
                 ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER -> {
@@ -320,7 +371,7 @@ object VaultMerger {
                         )
                         val winning = remappedRemote.deepCopy(history = mergedHistory)
                         remappedRemote.close()
-                        resolvedEntries.put(conflict.uuid, localParent to winning)?.second?.close()
+                        resolvedEntries.put(conflict.uuid, remoteWinningParent to winning)?.second?.close()
                     } else {
                         val loserSnap = remappedRemote.toSnapshot()
                         val mergedHistory = mergeHistories(
@@ -358,7 +409,7 @@ object VaultMerger {
                     )
                     val winning = remappedRemote.deepCopy(history = mergedHistory)
                     remappedRemote.close()
-                    resolvedEntries.put(conflict.uuid, localParent to winning)?.second?.close()
+                    resolvedEntries.put(conflict.uuid, remoteWinningParent to winning)?.second?.close()
                 }
 
                 ConflictResolution.KEEP_BOTH_AS_DUPLICATE -> {
@@ -422,8 +473,20 @@ object VaultMerger {
             nowEpochSeconds = effectiveNow
         )
 
+        val resolvedMeta = if (localRecycleBinUuid == null &&
+            remoteRecycleBinUuid != null &&
+            mergedRoot.findGroup(remoteRecycleBinUuid) != null
+        ) {
+            local.meta.copy(
+                recycleBinEnabled = true,
+                recycleBinUuid = remoteRecycleBinUuid
+            )
+        } else {
+            local.meta
+        }
+
         val mergedVault = Vault(
-            meta = local.meta,
+            meta = resolvedMeta,
             rootGroup = mergedRoot,
             deletedObjects = finalDeletedObjects,
             attachments = mergedAttachments,
@@ -441,6 +504,13 @@ object VaultMerger {
             resolvedConflictsCount = resolvedConflictsCount,
             createdDuplicates = createdDuplicates
         )
+    }
+
+    private fun isEntryInRecycleBin(vault: Vault, parentUuid: VaultUuid): Boolean {
+        val rbUuid = vault.meta.recycleBinUuid ?: return false
+        if (parentUuid == rbUuid) return true
+        val rbGroup = vault.rootGroup.findGroup(rbUuid) ?: return false
+        return rbGroup.findGroup(parentUuid) != null
     }
 
     private fun isAncestorOf(ancestor: VaultEntry, descendant: VaultEntry): Boolean {

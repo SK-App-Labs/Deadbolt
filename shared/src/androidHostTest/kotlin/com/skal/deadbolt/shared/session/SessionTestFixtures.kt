@@ -22,6 +22,7 @@ import com.skal.deadbolt.core.vault.kdbx.KdbxCipher
 import com.skal.deadbolt.core.vault.kdbx.KdbxCompression
 import com.skal.deadbolt.core.vault.kdbx.KdbxWriteOptions
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 
@@ -48,10 +49,16 @@ internal class TestByteStore : AtomicByteStore {
     var failNextWrite: Boolean = false
     override fun exists(): Boolean = data != null
     override fun readAllBytes(): ByteArray? = data?.copyOf()
-    override fun writeAtomic(bytes: ByteArray) {
+    override fun writeAtomic(bytes: ByteArray, verifyBeforeCommit: (ByteArray) -> Unit) {
         if (failNextWrite) {
             failNextWrite = false
             throw IllegalStateException("Simulated atomic storage I/O failure")
+        }
+        val copy = bytes.copyOf()
+        try {
+            verifyBeforeCommit(copy)
+        } finally {
+            copy.fill(0)
         }
         data = bytes.copyOf()
     }
@@ -226,7 +233,8 @@ internal data class TestHarness(
 internal fun buildTestHarness(
     scope: CoroutineScope,
     storage: TestPrivateStorage = TestPrivateStorage(),
-    clock: MutableEpochClock = MutableEpochClock()
+    clock: MutableEpochClock = MutableEpochClock(),
+    cryptoDispatcher: CoroutineDispatcher = Dispatchers.Unconfined
 ): TestHarness {
     val autoLock = AutoLockController(scope, AutoLockConfig())
     val biometrics = TestBiometricBackend().apply {
@@ -247,7 +255,7 @@ internal fun buildTestHarness(
         documentBridge = documents,
         emergencyKitPdfExporter = pdfExporter,
         autoLockController = autoLock,
-        cryptoDispatcher = Dispatchers.Unconfined,
+        cryptoDispatcher = cryptoDispatcher,
         writeOptions = FAST_TEST_WRITE_OPTIONS,
         clockEpochSeconds = clock::invoke
     )

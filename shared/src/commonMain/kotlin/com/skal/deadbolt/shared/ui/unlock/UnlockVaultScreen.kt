@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -139,7 +138,6 @@ fun UnlockVaultScreen(
 
         errorMessage = null
         isUnlocking = true
-        masterPasswordState.wipeAndClear()
 
         scope.launch {
             val outcome = container.sessionManager.unlockWithCredentials(
@@ -149,6 +147,7 @@ fun UnlockVaultScreen(
             )
             isUnlocking = false
             if (outcome is UnlockOutcome.Success) {
+                masterPasswordState.wipeAndClear()
                 secretKeyState.wipeAndClear()
                 selectedKeyFileBytes?.close()
                 selectedKeyFileBytes = null
@@ -178,7 +177,6 @@ fun UnlockVaultScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .safeDrawingPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 28.dp)

@@ -22,8 +22,13 @@ private object AndroidArgon2Kdf : Argon2Kdf {
             Argon2Variant.ARGON2_D -> Argon2Parameters.ARGON2_d
         }
 
+        val bcVersion = when (params.version) {
+            Argon2Params.VERSION_10 -> Argon2Parameters.ARGON2_VERSION_10
+            else -> Argon2Parameters.ARGON2_VERSION_13
+        }
+
         val builder = Argon2Parameters.Builder(bcType)
-            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+            .withVersion(bcVersion)
             .withSalt(salt)
             .withMemoryAsKB(params.memoryKiB)
             .withIterations(params.iterations)

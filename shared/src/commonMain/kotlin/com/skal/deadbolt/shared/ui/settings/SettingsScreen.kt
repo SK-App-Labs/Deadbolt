@@ -190,8 +190,18 @@ fun SettingsScreen(
                                 "Active (${DisplayFormatting.formatHardwareTierLabel(unlockedState.hardwareTier)})"
                             biometricAvailability == BiometricAvailability.READY ->
                                 "Fast hardware-backed unlock"
-                            else ->
-                                "Unavailable (${biometricAvailability.name.lowercase().replace('_', ' ')})"
+                            else -> when (biometricAvailability) {
+                                BiometricAvailability.NONE_ENROLLED ->
+                                    "Set up fingerprint or face unlock in device settings"
+                                BiometricAvailability.HARDWARE_UNAVAILABLE ->
+                                    "Biometric sensor temporarily unavailable"
+                                BiometricAvailability.NO_HARDWARE ->
+                                    "No biometric sensor on this device"
+                                BiometricAvailability.SECURITY_UPDATE_REQUIRED ->
+                                    "Device security update required"
+                                BiometricAvailability.UNSUPPORTED, BiometricAvailability.READY ->
+                                    "Biometric unlock unsupported on this device"
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -345,7 +355,7 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(84.dp))
     }
 
     if (showEmergencyKitSheet) {
@@ -579,6 +589,10 @@ private fun EmergencyKitBottomSheet(
                     onClick = {
                         if (isExporting) return@Button
                         errorMessage = null
+                        if (includeSecretKey && secretKeyState.text.isEmpty()) {
+                            errorMessage = "Enter your 128-bit Secret Key or turn off the toggle."
+                            return@Button
+                        }
                         isExporting = true
                         scope.launch {
                             var formattedKeyToInclude: SecretChars? = null
@@ -643,8 +657,8 @@ private fun AboutSecurityBottomSheet(
     val snapshot = unlockedState.vaultSnapshot
     val kdf = container.sessionManager.writeOptions.kdfParams
     val cipherLabel = when (container.sessionManager.writeOptions.cipher) {
-        KdbxCipher.CHACHA20 -> "ChaCha20-Poly1305 / ChaCha20"
-        KdbxCipher.AES_256_CBC -> "AES-256-CBC"
+        KdbxCipher.CHACHA20 -> "ChaCha20 (20-round) + HMAC-SHA256"
+        KdbxCipher.AES_256_CBC -> "AES-256-CBC + HMAC-SHA256"
     }
 
     SecureModalBottomSheet(onDismissRequest = onDismiss) {

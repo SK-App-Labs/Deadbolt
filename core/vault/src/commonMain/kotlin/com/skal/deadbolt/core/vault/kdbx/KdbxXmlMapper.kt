@@ -86,7 +86,7 @@ internal object KdbxXmlMapper {
         metaCustomData.putAll(meta.customData)
         if (vault.generatorHistory.isNotEmpty()) {
             metaCustomData[KdbxConstants.CD_GENERATOR_HISTORY] =
-                encodeGeneratorHistory(vault.generatorHistory)
+                encodeGeneratorHistory(vault.generatorHistory, innerStream)
         }
         if (metaCustomData.isNotEmpty()) {
             metaChildren.add(buildCustomDataElement(metaCustomData))
@@ -138,55 +138,65 @@ internal object KdbxXmlMapper {
         val rawMetaCustomData = parseCustomDataElement(metaElement?.child("CustomData"))
         val generatorHistoryEncoded = rawMetaCustomData.remove(KdbxConstants.CD_GENERATOR_HISTORY)
         val generatorHistory = if (generatorHistoryEncoded != null) {
-            decodeGeneratorHistory(generatorHistoryEncoded)
+            decodeGeneratorHistory(generatorHistoryEncoded, innerStream)
         } else {
             emptyList()
         }
 
-        val meta = if (metaElement != null) {
-            VaultMeta(
-                databaseName = metaElement.childText("DatabaseName") ?: "Deadbolt Vault",
-                databaseDescription = metaElement.childText("DatabaseDescription") ?: "",
-                recycleBinEnabled = parseBoolText(metaElement.childText("RecycleBinEnabled"), defaultValue = true),
-                recycleBinUuid = metaElement.childText("RecycleBinUUID")
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { VaultUuid.fromBase64(it) },
-                historyMaxItems = metaElement.childText("HistoryMaxItems")?.toIntOrNull()
-                    ?: VaultMeta.DEFAULT_HISTORY_MAX_ITEMS,
-                historyMaxSizeBytes = metaElement.childText("HistoryMaxSize")?.toLongOrNull()
-                    ?: VaultMeta.DEFAULT_HISTORY_MAX_SIZE_BYTES,
-                generator = metaElement.childText("Generator") ?: VaultMeta.GENERATOR_NAME,
-                customData = rawMetaCustomData,
-                preservedXmlChildren = metaElement.children.filter { it.name !in KNOWN_META_TAGS }
-            )
-        } else {
-            VaultMeta()
-        }
-
-        val rootContainer = root.child("Root")
-            ?: throw VaultCorruptionException("KDBX XML is missing <Root> element.")
-        val rootGroupElement = rootContainer.child("Group")
-            ?: throw VaultCorruptionException("KDBX XML <Root> is missing top-level <Group> element.")
-
-        val rootGroup = deserializeGroup(rootGroupElement, innerStream)
-
-        val deletedObjects = rootContainer.child("DeletedObjects")
-            ?.childrenNamed("DeletedObject")
-            ?.mapNotNull { delEl ->
-                val uuidText = delEl.childText("UUID")?.trim() ?: return@mapNotNull null
-                val delTime = KdbxTimestamp.decode(delEl.childText("DeletionTime"))
-                DeletedObject(VaultUuid.fromBase64(uuidText), delTime)
+        try {
+            val meta = if (metaElement != null) {
+                VaultMeta(
+                    databaseName = metaElement.childText("DatabaseName") ?: "Deadbolt Vault",
+                    databaseDescription = metaElement.childText("DatabaseDescription") ?: "",
+                    recycleBinEnabled = parseBoolText(metaElement.childText("RecycleBinEnabled"), defaultValue = true),
+                    recycleBinUuid = metaElement.childText("RecycleBinUUID")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { VaultUuid.fromBase64(it) },
+                    historyMaxItems = metaElement.childText("HistoryMaxItems")?.toIntOrNull()
+                        ?: VaultMeta.DEFAULT_HISTORY_MAX_ITEMS,
+                    historyMaxSizeBytes = metaElement.childText("HistoryMaxSize")?.toLongOrNull()
+                        ?: VaultMeta.DEFAULT_HISTORY_MAX_SIZE_BYTES,
+                    generator = metaElement.childText("Generator") ?: VaultMeta.GENERATOR_NAME,
+                    customData = rawMetaCustomData,
+                    preservedXmlChildren = metaElement.children.filter { it.name !in KNOWN_META_TAGS }
+                )
+            } else {
+                VaultMeta()
             }
-            ?: emptyList()
 
-        return Vault(
-            meta = meta,
-            rootGroup = rootGroup,
-            deletedObjects = deletedObjects,
-            attachments = attachments,
-            generatorHistory = generatorHistory,
-            publicCustomData = publicCustomData
-        )
+            val rootContainer = root.child("Root")
+                ?: throw VaultCorruptionException("KDBX XML is missing <Root> element.")
+            val rootGroupElement = rootContainer.child("Group")
+                ?: throw VaultCorruptionException("KDBX XML <Root> is missing top-level <Group> element.")
+
+            val rootGroup = deserializeGroup(rootGroupElement, innerStream)
+
+            val deletedObjects = try {
+                rootContainer.child("DeletedObjects")
+                    ?.childrenNamed("DeletedObject")
+                    ?.mapNotNull { delEl ->
+                        val uuidText = delEl.childText("UUID")?.trim() ?: return@mapNotNull null
+                        val delTime = KdbxTimestamp.decode(delEl.childText("DeletionTime"))
+                        DeletedObject(VaultUuid.fromBase64(uuidText), delTime)
+                    }
+                    ?: emptyList()
+            } catch (t: Throwable) {
+                rootGroup.close()
+                throw t
+            }
+
+            return Vault(
+                meta = meta,
+                rootGroup = rootGroup,
+                deletedObjects = deletedObjects,
+                attachments = attachments,
+                generatorHistory = generatorHistory,
+                publicCustomData = publicCustomData
+            )
+        } catch (t: Throwable) {
+            generatorHistory.forEach { it.close() }
+            throw t
+        }
     }
 
     private fun serializeGroup(
@@ -224,21 +234,33 @@ internal object KdbxXmlMapper {
         val iconId = element.childText("IconID")?.toIntOrNull() ?: VaultGroup.DEFAULT_GROUP_ICON_ID
         val times = deserializeTimes(element.child("Times"))
         val customData = parseCustomDataElement(element.child("CustomData"))
-        val entries = element.childrenNamed("Entry").map { deserializeEntry(it, innerStream) }
-        val subGroups = element.childrenNamed("Group").map { deserializeGroup(it, innerStream) }
-        val preserved = element.children.filter { it.name !in KNOWN_GROUP_TAGS }
+        val entries = mutableListOf<VaultEntry>()
+        val subGroups = mutableListOf<VaultGroup>()
+        try {
+            for (entryEl in element.childrenNamed("Entry")) {
+                entries.add(deserializeEntry(entryEl, innerStream))
+            }
+            for (subEl in element.childrenNamed("Group")) {
+                subGroups.add(deserializeGroup(subEl, innerStream))
+            }
+            val preserved = element.children.filter { it.name !in KNOWN_GROUP_TAGS }
 
-        return VaultGroup(
-            uuid = uuid,
-            name = name,
-            iconId = iconId,
-            notes = notes,
-            groups = subGroups,
-            entries = entries,
-            times = times,
-            customData = customData,
-            preservedXmlChildren = preserved
-        )
+            return VaultGroup(
+                uuid = uuid,
+                name = name,
+                iconId = iconId,
+                notes = notes,
+                groups = subGroups,
+                entries = entries,
+                times = times,
+                customData = customData,
+                preservedXmlChildren = preserved
+            )
+        } catch (t: Throwable) {
+            entries.forEach { it.close() }
+            subGroups.forEach { it.close() }
+            throw t
+        }
     }
 
     private fun serializeEntry(
@@ -366,50 +388,58 @@ internal object KdbxXmlMapper {
 
     private fun deserializeEntry(element: XmlElement, innerStream: ChaCha20InnerStream): VaultEntry {
         val parsed = deserializeEntryFields(element, innerStream)
-        val historyEntries = element.child("History")
-            ?.childrenNamed("Entry")
-            ?.map { histEl ->
+        val historyEntries = mutableListOf<VaultEntrySnapshot>()
+        try {
+            for (histEl in element.child("History")?.childrenNamed("Entry").orEmpty()) {
                 val h = deserializeEntryFields(histEl, innerStream)
-                VaultEntrySnapshot(
-                    uuid = h.uuid,
-                    iconId = h.iconId,
-                    tags = h.tags,
-                    times = h.times,
-                    title = h.title,
-                    username = h.username,
-                    password = h.password,
-                    url = h.url,
-                    notes = h.notes,
-                    otpUri = h.otpUri,
-                    category = h.category,
-                    androidBindings = h.androidBindings,
-                    customFields = h.customFields,
-                    attachmentRefs = h.attachmentRefs,
-                    customData = h.customData,
-                    preservedXmlChildren = h.preservedXmlChildren
+                historyEntries.add(
+                    VaultEntrySnapshot(
+                        uuid = h.uuid,
+                        iconId = h.iconId,
+                        tags = h.tags,
+                        times = h.times,
+                        title = h.title,
+                        username = h.username,
+                        password = h.password,
+                        url = h.url,
+                        notes = h.notes,
+                        otpUri = h.otpUri,
+                        category = h.category,
+                        androidBindings = h.androidBindings,
+                        customFields = h.customFields,
+                        attachmentRefs = h.attachmentRefs,
+                        customData = h.customData,
+                        preservedXmlChildren = h.preservedXmlChildren
+                    )
                 )
             }
-            ?: emptyList()
 
-        return VaultEntry(
-            uuid = parsed.uuid,
-            iconId = parsed.iconId,
-            tags = parsed.tags,
-            times = parsed.times,
-            title = parsed.title,
-            username = parsed.username,
-            password = parsed.password,
-            url = parsed.url,
-            notes = parsed.notes,
-            otpUri = parsed.otpUri,
-            category = parsed.category,
-            androidBindings = parsed.androidBindings,
-            customFields = parsed.customFields,
-            attachmentRefs = parsed.attachmentRefs,
-            history = historyEntries,
-            customData = parsed.customData,
-            preservedXmlChildren = parsed.preservedXmlChildren
-        )
+            return VaultEntry(
+                uuid = parsed.uuid,
+                iconId = parsed.iconId,
+                tags = parsed.tags,
+                times = parsed.times,
+                title = parsed.title,
+                username = parsed.username,
+                password = parsed.password,
+                url = parsed.url,
+                notes = parsed.notes,
+                otpUri = parsed.otpUri,
+                category = parsed.category,
+                androidBindings = parsed.androidBindings,
+                customFields = parsed.customFields,
+                attachmentRefs = parsed.attachmentRefs,
+                history = historyEntries,
+                customData = parsed.customData,
+                preservedXmlChildren = parsed.preservedXmlChildren
+            )
+        } catch (t: Throwable) {
+            parsed.password.close()
+            parsed.otpUri?.close()
+            parsed.customFields.values.forEach { it.close() }
+            historyEntries.forEach { it.close() }
+            throw t
+        }
     }
 
     private class ParsedEntryFields(
@@ -454,80 +484,87 @@ internal object KdbxXmlMapper {
         var otpUri: SecretChars? = null
         val customFields = linkedMapOf<String, FieldValue>()
 
-        for (strEl in element.childrenNamed("String")) {
-            val key = strEl.childText("Key") ?: continue
-            val valEl = strEl.child("Value")
-            val isProtected = valEl?.attributes?.get("Protected")?.equals("True", ignoreCase = true) == true
-            val rawText = valEl?.text ?: ""
+        try {
+            for (strEl in element.childrenNamed("String")) {
+                val key = strEl.childText("Key") ?: continue
+                val valEl = strEl.child("Value")
+                val isProtected = valEl?.attributes?.get("Protected")?.equals("True", ignoreCase = true) == true
+                val rawText = valEl?.text ?: ""
 
-            if (isProtected) {
-                val decoded = decryptProtectedValue(rawText, innerStream)
-                when (key) {
-                    KdbxConstants.FIELD_PASSWORD -> {
-                        password?.close()
-                        password = decoded
+                if (isProtected) {
+                    val decoded = decryptProtectedValue(rawText, innerStream)
+                    when (key) {
+                        KdbxConstants.FIELD_PASSWORD -> {
+                            password?.close()
+                            password = decoded
+                        }
+                        KdbxConstants.FIELD_OTP -> {
+                            otpUri?.close()
+                            otpUri = decoded
+                        }
+                        else -> {
+                            customFields.put(key, FieldValue.Protected(decoded))?.close()
+                        }
                     }
-                    KdbxConstants.FIELD_OTP -> {
-                        otpUri?.close()
-                        otpUri = decoded
-                    }
-                    else -> {
-                        customFields.put(key, FieldValue.Protected(decoded))?.close()
-                    }
-                }
-            } else {
-                when (key) {
-                    KdbxConstants.FIELD_TITLE -> title = rawText
-                    KdbxConstants.FIELD_USERNAME -> username = rawText
-                    KdbxConstants.FIELD_PASSWORD -> {
-                        password?.close()
-                        password = SecretChars.adopt(rawText.toCharArray())
-                    }
-                    KdbxConstants.FIELD_URL -> url = rawText
-                    KdbxConstants.FIELD_NOTES -> notes = rawText
-                    KdbxConstants.FIELD_OTP -> {
-                        otpUri?.close()
-                        otpUri = SecretChars.adopt(rawText.toCharArray())
-                    }
-                    else -> {
-                        customFields.put(key, FieldValue.Plain(rawText))?.close()
+                } else {
+                    when (key) {
+                        KdbxConstants.FIELD_TITLE -> title = rawText
+                        KdbxConstants.FIELD_USERNAME -> username = rawText
+                        KdbxConstants.FIELD_PASSWORD -> {
+                            password?.close()
+                            password = SecretChars.adopt(rawText.toCharArray())
+                        }
+                        KdbxConstants.FIELD_URL -> url = rawText
+                        KdbxConstants.FIELD_NOTES -> notes = rawText
+                        KdbxConstants.FIELD_OTP -> {
+                            otpUri?.close()
+                            otpUri = SecretChars.adopt(rawText.toCharArray())
+                        }
+                        else -> {
+                            customFields.put(key, FieldValue.Plain(rawText))?.close()
+                        }
                     }
                 }
             }
+
+            val attachmentRefs = linkedMapOf<String, String>()
+            for (binEl in element.childrenNamed("Binary")) {
+                val key = binEl.childText("Key") ?: continue
+                val ref = binEl.child("Value")?.attributes?.get("Ref") ?: continue
+                attachmentRefs[key] = ref
+            }
+
+            val customData = parseCustomDataElement(element.child("CustomData"))
+            val category = EntryCategory.fromNameOrNull(customData.remove(KdbxConstants.CD_ENTRY_CATEGORY))
+            val androidBindings = customData.remove(KdbxConstants.CD_ANDROID_BINDINGS)
+                ?.let { decodeAndroidBindings(it) }
+                ?: emptyList()
+            val preserved = element.children.filter { it.name !in KNOWN_ENTRY_TAGS }
+
+            return ParsedEntryFields(
+                uuid = uuid,
+                iconId = iconId,
+                tags = tags,
+                times = times,
+                title = title,
+                username = username,
+                password = password ?: SecretChars.empty(),
+                url = url,
+                notes = notes,
+                otpUri = otpUri,
+                category = category,
+                androidBindings = androidBindings,
+                customFields = customFields,
+                attachmentRefs = attachmentRefs,
+                customData = customData,
+                preservedXmlChildren = preserved
+            )
+        } catch (t: Throwable) {
+            password?.close()
+            otpUri?.close()
+            customFields.values.forEach { it.close() }
+            throw t
         }
-
-        val attachmentRefs = linkedMapOf<String, String>()
-        for (binEl in element.childrenNamed("Binary")) {
-            val key = binEl.childText("Key") ?: continue
-            val ref = binEl.child("Value")?.attributes?.get("Ref") ?: continue
-            attachmentRefs[key] = ref
-        }
-
-        val customData = parseCustomDataElement(element.child("CustomData"))
-        val category = EntryCategory.fromNameOrNull(customData.remove(KdbxConstants.CD_ENTRY_CATEGORY))
-        val androidBindings = customData.remove(KdbxConstants.CD_ANDROID_BINDINGS)
-            ?.let { decodeAndroidBindings(it) }
-            ?: emptyList()
-        val preserved = element.children.filter { it.name !in KNOWN_ENTRY_TAGS }
-
-        return ParsedEntryFields(
-            uuid = uuid,
-            iconId = iconId,
-            tags = tags,
-            times = times,
-            title = title,
-            username = username,
-            password = password ?: SecretChars.empty(),
-            url = url,
-            notes = notes,
-            otpUri = otpUri,
-            category = category,
-            androidBindings = androidBindings,
-            customFields = customFields,
-            attachmentRefs = attachmentRefs,
-            customData = customData,
-            preservedXmlChildren = preserved
-        )
     }
 
     private fun plainStringElement(key: String, value: String): XmlElement =
@@ -670,52 +707,86 @@ internal object KdbxXmlMapper {
             .toList()
     }
 
-    private fun encodeGeneratorHistory(records: List<GeneratorHistoryRecord>): String =
+    private fun encodeGeneratorHistory(
+        records: List<GeneratorHistoryRecord>,
+        innerStream: ChaCha20InnerStream
+    ): String =
         records.joinToString("\n") { rec ->
             val modeB64 = VaultBase64.encode(rec.mode.encodeToByteArray())
-            val secretB64 = rec.secret.toUtf8SecretBytes().use { utf8 ->
-                utf8.useBytes { VaultBase64.encode(it) }
+            val cipherB64 = rec.secret.toUtf8SecretBytes().use { utf8 ->
+                utf8.useBytes { plainBytes ->
+                    val cipherBytes = innerStream.process(plainBytes)
+                    try {
+                        VaultBase64.encode(cipherBytes)
+                    } finally {
+                        cipherBytes.fill(0)
+                    }
+                }
             }
-            "${rec.id.toHexString()}|${rec.createdAtEpochSeconds}|$modeB64|${rec.entropyBits}|$secretB64"
+            "v2|${rec.id.toHexString()}|${rec.createdAtEpochSeconds}|$modeB64|${rec.entropyBits}|$cipherB64"
         }
 
-    private fun decodeGeneratorHistory(raw: String): List<GeneratorHistoryRecord> {
+    private fun decodeGeneratorHistory(
+        raw: String,
+        innerStream: ChaCha20InnerStream
+    ): List<GeneratorHistoryRecord> {
         if (raw.isBlank()) return emptyList()
         val records = mutableListOf<GeneratorHistoryRecord>()
-        for (line in raw.lineSequence()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-            val parts = trimmed.split('|')
-            if (parts.size != 5) continue
-            val id = runCatching { VaultUuid.fromHex(parts[0]) }.getOrNull() ?: continue
-            val createdAt = parts[1].toLongOrNull() ?: continue
-            val mode = runCatching { VaultBase64.decode(parts[2]).decodeToString() }.getOrNull() ?: continue
-            val entropyBits = parts[3].toDoubleOrNull() ?: continue
+        try {
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) continue
+                val parts = trimmed.split('|')
+                val isV2 = parts.size == 6 && parts[0] == "v2"
+                val offset = if (isV2) 1 else 0
+                if (!isV2 && parts.size != 5) continue
 
-            val secretPart = parts[4]
-            val chars = CharArray(secretPart.length) { secretPart[it] }
-            val secret = try {
-                val utf8 = VaultBase64.decodeChars(chars)
-                try {
-                    Utf8SecretDecoder.decodeToSecretChars(utf8)
+                val id = runCatching { VaultUuid.fromHex(parts[offset]) }.getOrNull() ?: continue
+                val createdAt = parts[offset + 1].toLongOrNull() ?: continue
+                val mode = runCatching { VaultBase64.decode(parts[offset + 2]).decodeToString() }.getOrNull() ?: continue
+                val entropyBits = parts[offset + 3].toDoubleOrNull() ?: continue
+
+                val secretPart = parts[offset + 4]
+                val chars = CharArray(secretPart.length) { secretPart[it] }
+                val secret = try {
+                    val decoded = VaultBase64.decodeChars(chars)
+                    if (isV2) {
+                        val plain = try {
+                            innerStream.process(decoded)
+                        } finally {
+                            decoded.fill(0)
+                        }
+                        try {
+                            Utf8SecretDecoder.decodeToSecretChars(plain)
+                        } finally {
+                            plain.fill(0)
+                        }
+                    } else {
+                        try {
+                            Utf8SecretDecoder.decodeToSecretChars(decoded)
+                        } finally {
+                            decoded.fill(0)
+                        }
+                    }
                 } finally {
-                    utf8.fill(0)
+                    chars.fill('\u0000')
                 }
-            } finally {
-                chars.fill('\u0000')
-            }
 
-            records.add(
-                GeneratorHistoryRecord(
-                    id = id,
-                    createdAtEpochSeconds = createdAt,
-                    secret = secret,
-                    mode = mode,
-                    entropyBits = entropyBits
+                records.add(
+                    GeneratorHistoryRecord(
+                        id = id,
+                        createdAtEpochSeconds = createdAt,
+                        secret = secret,
+                        mode = mode,
+                        entropyBits = entropyBits
+                    )
                 )
-            )
+            }
+            return records
+        } catch (t: Throwable) {
+            records.forEach { it.close() }
+            throw t
         }
-        return records
     }
 
     private fun parseBoolText(raw: String?, defaultValue: Boolean): Boolean {

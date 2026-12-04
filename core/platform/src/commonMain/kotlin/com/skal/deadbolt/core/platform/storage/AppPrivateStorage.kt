@@ -19,11 +19,15 @@ interface AppPrivateStorage {
 }
 
 /**
- * Minimal crash-safe atomic single-file byte store (temp write -> fsync -> atomic rename).
+ * Minimal crash-safe atomic single-file byte store
+ * (temp write -> flush + fsync -> pre-commit verification -> atomic rename -> dir fsync).
  */
 interface AtomicByteStore {
     fun readAllBytes(): ByteArray?
-    fun writeAtomic(bytes: ByteArray)
+    fun writeAtomic(
+        bytes: ByteArray,
+        verifyBeforeCommit: (ByteArray) -> Unit = {}
+    )
     fun delete()
     fun exists(): Boolean
 }

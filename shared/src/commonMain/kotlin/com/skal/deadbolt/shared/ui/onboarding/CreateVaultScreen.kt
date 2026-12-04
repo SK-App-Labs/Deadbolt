@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -65,6 +64,7 @@ import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
 import com.skal.deadbolt.shared.ui.components.DeadboltTextField
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
+import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecret
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
@@ -221,13 +221,17 @@ fun CreateVaultScreen(
         }
     }
 
+    PlatformBackHandler(enabled = showingEmergencyKitStep && !isCreating) {
+        showingEmergencyKitStep = false
+        savedSecretKeyConfirmed = false
+    }
+
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .safeDrawingPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 24.dp)

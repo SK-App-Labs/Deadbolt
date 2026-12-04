@@ -63,6 +63,7 @@ import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
+import com.skal.deadbolt.shared.ui.components.contentEqualsSecret
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecretChars
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
@@ -90,6 +91,7 @@ fun ChangeMasterPasswordScreen(
     var currentKeyFileName by remember { mutableStateOf<String?>(null) }
 
     val newPasswordState = remember { TextFieldState() }
+    val confirmNewPasswordState = remember { TextFieldState() }
     val newSecretKeyState = remember { TextFieldState() }
     var newKeyFileBytes by remember { mutableStateOf<SecretBytes?>(null) }
     var newKeyFileName by remember { mutableStateOf<String?>(null) }
@@ -154,6 +156,7 @@ fun ChangeMasterPasswordScreen(
             currentPasswordState.wipeAndClear()
             currentSecretKeyState.wipeAndClear()
             newPasswordState.wipeAndClear()
+            confirmNewPasswordState.wipeAndClear()
             newSecretKeyState.wipeAndClear()
             generatedNewPasswordPreview?.close()
             generatedNewPasswordPreview = null
@@ -172,6 +175,10 @@ fun ChangeMasterPasswordScreen(
 
         if (newPasswordState.text.isEmpty()) {
             errorMessage = "Enter a new master password."
+            return
+        }
+        if (generatedNewPasswordPreview == null && !newPasswordState.contentEqualsSecret(confirmNewPasswordState)) {
+            errorMessage = "New master passwords do not match."
             return
         }
         if (requiresOfflineConfirmation && !confirmedRecordedOffline) {
@@ -244,6 +251,7 @@ fun ChangeMasterPasswordScreen(
                     currentPasswordState.wipeAndClear()
                     currentSecretKeyState.wipeAndClear()
                     newPasswordState.wipeAndClear()
+                    confirmNewPasswordState.wipeAndClear()
                     newSecretKeyState.wipeAndClear()
                     generatedNewPasswordPreview?.close()
                     generatedNewPasswordPreview = null
@@ -324,11 +332,9 @@ fun ChangeMasterPasswordScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text(
-                text = "Re-encrypts your local vault with a fresh Argon2id salt.",
+                text = "Re-encrypts your offline vault with new credentials.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (errorMessage != null) {
@@ -371,10 +377,22 @@ fun ChangeMasterPasswordScreen(
                         label = "New Master Password",
                         placeholder = "Enter strong new password or passphrase",
                         enabled = !isUpdating,
-                        imeAction = ImeAction.Done,
-                        onKeyboardSubmit = ::submitChange,
+                        imeAction = if (generatedNewPasswordPreview == null) ImeAction.Next else ImeAction.Done,
+                        onKeyboardSubmit = if (generatedNewPasswordPreview == null) null else ::submitChange,
                         wipeOnDispose = false
                     )
+
+                    if (generatedNewPasswordPreview == null) {
+                        SecretPasswordField(
+                            state = confirmNewPasswordState,
+                            label = "Confirm New Master Password",
+                            placeholder = "Re-enter new master password",
+                            enabled = !isUpdating,
+                            imeAction = ImeAction.Done,
+                            onKeyboardSubmit = ::submitChange,
+                            wipeOnDispose = false
+                        )
+                    }
 
                     PasswordStrengthPill(report = strengthReport, expandable = true)
 
@@ -387,6 +405,7 @@ fun ChangeMasterPasswordScreen(
                                         generatedNewPasswordPreview?.close()
                                         generatedNewPasswordPreview = SecretChars.adopt(chars.copyOf())
                                         newPasswordState.replaceFromCharArray(chars)
+                                        confirmNewPasswordState.replaceFromCharArray(chars)
                                         confirmedRecordedOffline = false
                                     }
                                 }
@@ -776,7 +795,11 @@ fun ChangeMasterPasswordScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Text(
-                            text = "Keep biometric unlock enabled",
+                            text = if (biometricsCurrentlyEnabled) {
+                                "Keep biometric unlock enabled"
+                            } else {
+                                "Enable biometric unlock"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -789,7 +812,7 @@ fun ChangeMasterPasswordScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(84.dp))
         }
     }
 }

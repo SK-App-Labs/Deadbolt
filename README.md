@@ -1,31 +1,35 @@
-This is a Kotlin Multiplatform project targeting Android, iOS.
+# Deadbolt (`com.skal.deadbolt`)
 
-* [/iosApp](./iosApp/iosApp) contains an iOS application. Even if you’re sharing your UI with Compose Multiplatform,
-  you need this entry point for your iOS app. This is also where you should add SwiftUI code for your project.
+Deadbolt is a strictly offline, zero-network **Kotlin Multiplatform + Compose Multiplatform** password manager targeting Android and iOS.
 
-* [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-  - [commonMain](./shared/src/commonMain/kotlin) is for code that’s common for all targets.
-  - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-    For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-    the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
-    Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
-    folder is the appropriate location.
+## Core Security Guarantees
 
-### Running the apps
+- **Zero Network Permissions:** `androidApp` explicitly strips `INTERNET` and `ACCESS_NETWORK_STATE` (`tools:node="remove"`), enforced by `:androidApp:verifyZeroInternetPermission`.
+- **Standard KDBX 4.1 Vaults:** Uses Argon2id KDF (bounded parameters), ChaCha20 / AES-256-CBC + HMAC-SHA256 authenticated encryption, and ChaCha20 inner-stream protection for secrets and generator history.
+- **Hardware-Backed Biometrics:** Wraps the vault DEK in Android StrongBox / TEE Keystore (`BiometricPrompt` CryptoObject) or iOS Secure Enclave / Keychain (`LAContext`), using staged key rotation on re-enrollment.
+- **Strict Memory & Surface Hygiene:** Plaintext secrets stay in mutable, zeroized `SecretChars`/`SecretBytes` buffers; `FLAG_SECURE` protects screens, dialogs, and modal bottom sheets; OS backups are disabled (`android:allowBackup="false"`).
+- **Atomic Verified Persistence:** Every vault save writes to a temporary file, flushes (`fsync`), verifies byte integrity and KDBX header structure before atomic rename.
 
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
+## Module Architecture
 
-- Android app: `./gradlew :androidApp:assembleDebug`
-- iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+- `:core:crypto` — Memory-safe secret buffers, Argon2id, AEAD ciphers, HKDF/HMAC, CSPRNG.
+- `:core:vault` — KDBX 4.1 codec, strict XML codec, composite keys/key files, vault mutations, deterministic 3-way merge.
+- `:core:generator` — CSPRNG password & EFF diceware passphrase generator and strength/entropy evaluator.
+- `:core:platform` — Private atomic storage, hardware biometric wrapper, `AutoLockController`, clipboard auto-clear, SAF/document bridges, Emergency Kit PDF writer.
+- `:shared` — `VaultSessionManager`, DI container, and Compose Multiplatform Material 3 UI.
+- `:androidApp` — Thin Android shell (`MainActivity`) and zero-network manifest verification.
+- `iosApp/` — Thin Xcode / SwiftUI host wrapping `MainViewController`.
 
-### Running tests
+See [ARCHITECTURE.md](./ARCHITECTURE.md) and [AGENTS.md](./AGENTS.md) for full architecture and security rules.
 
-Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
+## Verification Commands
 
-- Android tests: `./gradlew :shared:testAndroidHostTest`
-- iOS tests: `./gradlew :shared:iosSimulatorArm64Test`
-
----
-
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html)…
+```bash
+./gradlew :core:crypto:testAndroidHostTest \
+          :core:vault:testAndroidHostTest \
+          :core:generator:testAndroidHostTest \
+          :core:platform:testAndroidHostTest \
+          :shared:testAndroidHostTest \
+          :androidApp:verifyZeroInternetPermission \
+          :androidApp:assembleDebug
+```

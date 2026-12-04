@@ -25,6 +25,7 @@ data class EntryListItem(
     val lastModifiedEpochSeconds: Long,
     val inRecycleBin: Boolean,
     val hasNotes: Boolean = false,
+    val hasPassword: Boolean = false,
     val historyCount: Int = 0,
     val customFieldCount: Int = 0,
     val createdEpochSeconds: Long = lastModifiedEpochSeconds
@@ -102,6 +103,7 @@ data class VaultUiSummary(
                     lastModifiedEpochSeconds = entry.times.lastModificationTime,
                     inRecycleBin = inBin,
                     hasNotes = entry.notes.isNotBlank(),
+                    hasPassword = entry.password.size > 0,
                     historyCount = entry.history.size,
                     customFieldCount = entry.customFields.size,
                     createdEpochSeconds = entry.times.creationTime

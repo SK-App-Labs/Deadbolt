@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +64,9 @@ import com.skal.deadbolt.shared.ui.components.DeadboltTextField
 import com.skal.deadbolt.shared.ui.components.EntryCategoryUiRules
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
+import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
+import com.skal.deadbolt.shared.ui.components.SecureDialog
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
@@ -123,20 +126,44 @@ fun EntryEditorScreen(
     var strengthReport by remember(entryUuid) { mutableStateOf<PasswordStrengthReport?>(null) }
     var showInlineGenerator by remember(entryUuid) { mutableStateOf(false) }
 
+    var baselineHydrated by remember(entryUuid) { mutableStateOf(!isEditing) }
+    var initialCategory by remember(entryUuid) { mutableStateOf(EntryCategory.LOGIN) }
+    var initialTitle by remember(entryUuid) { mutableStateOf("") }
+    var initialUsername by remember(entryUuid) { mutableStateOf("") }
+    var initialUrl by remember(entryUuid) { mutableStateOf("") }
+    var initialNotes by remember(entryUuid) { mutableStateOf("") }
+    var initialTagsText by remember(entryUuid) { mutableStateOf("") }
+    var initialCustomFieldSignatures by remember(entryUuid) {
+        mutableStateOf<List<Triple<Int, String, String>>>(emptyList())
+    }
+    var hasSecretEdits by remember(entryUuid) { mutableStateOf(false) }
+    var showDiscardConfirm by remember(entryUuid) { mutableStateOf(false) }
+
     // Hydrate existing entry in Edit mode, or prefill generated password in Create mode.
     LaunchedEffect(entryUuid) {
         if (entryUuid != null) {
+            baselineHydrated = false
             isLoading = true
             val meta = container.sessionManager.readEntryDetail(entryUuid)
             val bundle = container.sessionManager.readEntrySecrets(entryUuid)
             try {
                 if (meta != null && bundle != null) {
-                    category = meta.category ?: EntryCategory.LOGIN
+                    val loadedCategory = meta.category ?: EntryCategory.LOGIN
+                    val loadedTagsText = meta.tags.joinToString(", ")
+
+                    category = loadedCategory
                     title = meta.title
                     username = meta.username
                     url = meta.url
                     notes = meta.notes
-                    tagsText = meta.tags.joinToString(", ")
+                    tagsText = loadedTagsText
+
+                    initialCategory = loadedCategory
+                    initialTitle = meta.title
+                    initialUsername = meta.username
+                    initialUrl = meta.url
+                    initialNotes = meta.notes
+                    initialTagsText = loadedTagsText
 
                     bundle.password.useChars { chars -> passwordState.replaceFromCharArray(chars) }
                     bundle.otpUri?.useChars { chars -> otpState.replaceFromCharArray(chars) }
@@ -157,6 +184,9 @@ fun EntryEditorScreen(
                         }
                         customFields.add(editable)
                     }
+                    initialCustomFieldSignatures = customFields.map {
+                        Triple(it.id, it.name, if (it.isProtected) "" else it.plainValue)
+                    }
 
                     showAdditionalDetails = (bundle.otpUri != null && !bundle.otpUri.isDestroyed && bundle.otpUri.size > 0) ||
                         meta.tags.isNotEmpty() ||
@@ -166,11 +196,65 @@ fun EntryEditorScreen(
             } finally {
                 bundle?.close()
                 isLoading = false
+                hasSecretEdits = false
+                baselineHydrated = true
             }
         } else if (prefillPassword != null && !prefillPassword.isDestroyed) {
             prefillPassword.useChars { chars -> passwordState.replaceFromCharArray(chars) }
             onConsumedPrefillPassword()
+            hasSecretEdits = true
+            baselineHydrated = true
+        } else {
+            baselineHydrated = true
         }
+    }
+
+    LaunchedEffect(entryUuid, baselineHydrated) {
+        if (!baselineHydrated) return@LaunchedEffect
+        var baselineFingerprint: List<Long>? = null
+        snapshotFlow {
+            buildList {
+                add(passwordState.text.secretFingerprint())
+                add(otpState.text.secretFingerprint())
+                customFields.forEach { cf ->
+                    if (cf.isProtected) {
+                        add(cf.id.toLong())
+                        add(cf.secretState.text.secretFingerprint())
+                    }
+                }
+            }
+        }.collectLatest { fp ->
+            if (baselineFingerprint == null) {
+                baselineFingerprint = fp
+            } else if (fp != baselineFingerprint) {
+                hasSecretEdits = true
+            }
+        }
+    }
+
+    val hasUnsavedChanges = baselineHydrated && (
+        category != initialCategory ||
+            title != initialTitle ||
+            username != initialUsername ||
+            url != initialUrl ||
+            notes != initialNotes ||
+            tagsText != initialTagsText ||
+            customFields.map { Triple(it.id, it.name, if (it.isProtected) "" else it.plainValue) } != initialCustomFieldSignatures ||
+            hasSecretEdits ||
+            (!isEditing && (passwordState.text.isNotEmpty() || otpState.text.isNotEmpty()))
+        )
+
+    fun requestCancel() {
+        if (isSaving) return
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onCancel()
+        }
+    }
+
+    PlatformBackHandler(enabled = !isSaving && !showDiscardConfirm) {
+        requestCancel()
     }
 
     // Evaluate password strength dynamically without retaining String copies.
@@ -203,6 +287,14 @@ fun EntryEditorScreen(
         if (cleanTitle.isEmpty()) {
             errorMessage = "Title is required."
             return
+        }
+        val seenFieldNames = HashSet<String>()
+        for (cf in customFields) {
+            val trimmed = cf.name.trim()
+            if (trimmed.isNotEmpty() && !seenFieldNames.add(trimmed)) {
+                errorMessage = "Duplicate custom field name: \"$trimmed\"."
+                return
+            }
         }
         isSaving = true
         errorMessage = null
@@ -282,7 +374,7 @@ fun EntryEditorScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onCancel, enabled = !isSaving) {
+                    IconButton(onClick = ::requestCancel, enabled = !isSaving) {
                         Icon(DeadboltIcons.Close, contentDescription = "Cancel")
                     }
                 },
@@ -638,76 +730,78 @@ fun EntryEditorScreen(
                         }
 
                         customFields.forEachIndexed { idx, cf ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    DeadboltTextField(
-                                        value = cf.name,
-                                        onValueChange = { cf.name = it },
-                                        label = "Field Name",
-                                        placeholder = "e.g., Recovery PIN",
-                                        enabled = !isSaving,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            cf.wipeSecrets()
-                                            customFields.removeAt(idx)
-                                        },
-                                        enabled = !isSaving
+                            key(cf.id) {
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(
-                                            imageVector = DeadboltIcons.Delete,
-                                            contentDescription = "Remove custom field",
-                                            tint = MaterialTheme.colorScheme.error
+                                        DeadboltTextField(
+                                            value = cf.name,
+                                            onValueChange = { cf.name = it },
+                                            label = "Field Name",
+                                            placeholder = "e.g., Recovery PIN",
+                                            enabled = !isSaving,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                cf.wipeSecrets()
+                                                customFields.remove(cf)
+                                            },
+                                            enabled = !isSaving
+                                        ) {
+                                            Icon(
+                                                imageVector = DeadboltIcons.Delete,
+                                                contentDescription = "Remove custom field",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Hide value",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Switch(
+                                            checked = cf.isProtected,
+                                            onCheckedChange = { checked ->
+                                                if (!checked && cf.isProtected) {
+                                                    cf.wipeSecrets()
+                                                } else if (checked && !cf.isProtected) {
+                                                    cf.plainValue = ""
+                                                }
+                                                cf.isProtected = checked
+                                            },
+                                            enabled = !isSaving
                                         )
                                     }
-                                }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Hide value",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Switch(
-                                        checked = cf.isProtected,
-                                        onCheckedChange = { checked ->
-                                            if (!checked && cf.isProtected) {
-                                                cf.wipeSecrets()
-                                            } else if (checked && !cf.isProtected) {
-                                                cf.plainValue = ""
-                                            }
-                                            cf.isProtected = checked
-                                        },
-                                        enabled = !isSaving
-                                    )
-                                }
-
-                                if (cf.isProtected) {
-                                    SecretPasswordField(
-                                        state = cf.secretState,
-                                        label = "Hidden Value",
-                                        placeholder = "Enter secret value",
-                                        enabled = !isSaving,
-                                        wipeOnDispose = false
-                                    )
-                                } else {
-                                    DeadboltTextField(
-                                        value = cf.plainValue,
-                                        onValueChange = { cf.plainValue = it },
-                                        label = "Value",
-                                        placeholder = "Enter value",
-                                        enabled = !isSaving
-                                    )
+                                    if (cf.isProtected) {
+                                        SecretPasswordField(
+                                            state = cf.secretState,
+                                            label = "Hidden Value",
+                                            placeholder = "Enter secret value",
+                                            enabled = !isSaving,
+                                            wipeOnDispose = false
+                                        )
+                                    } else {
+                                        DeadboltTextField(
+                                            value = cf.plainValue,
+                                            onValueChange = { cf.plainValue = it },
+                                            label = "Value",
+                                            placeholder = "Enter value",
+                                            enabled = !isSaving
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -715,7 +809,7 @@ fun EntryEditorScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(84.dp))
         }
     }
 
@@ -741,4 +835,55 @@ fun EntryEditorScreen(
             }
         )
     }
+
+    if (showDiscardConfirm) {
+        SecureDialog(onDismissRequest = { showDiscardConfirm = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(20.dp)
+                ) {
+                    Text(
+                        text = "Discard unsaved changes?",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = "Your edits to this entry have not been saved yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(onClick = { showDiscardConfirm = false }) {
+                            Text("Keep Editing")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                showDiscardConfirm = false
+                                onCancel()
+                            }
+                        ) {
+                            Text("Discard")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun CharSequence.secretFingerprint(): Long {
+    var h = 1125899906842597L
+    for (i in 0 until length) {
+        h = 31L * h + this[i].code
+    }
+    return h xor (length.toLong() shl 32)
 }

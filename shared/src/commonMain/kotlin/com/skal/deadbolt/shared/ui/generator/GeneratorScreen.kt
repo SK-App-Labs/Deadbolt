@@ -474,9 +474,13 @@ private fun GeneratorControlsBody(
                     }
                     Slider(
                         value = length,
-                        onValueChange = {
-                            length = it
-                            regenerate()
+                        onValueChange = { nextVal ->
+                            val prevInt = length.roundToInt()
+                            val nextInt = nextVal.roundToInt()
+                            length = nextVal
+                            if (nextInt != prevInt) {
+                                regenerate()
+                            }
                         },
                         valueRange = 8f..64f
                     )
@@ -666,6 +670,8 @@ private fun GeneratorControlsBody(
                 }
             }
         }
+
+        Spacer(Modifier.height(84.dp))
     }
 }
 

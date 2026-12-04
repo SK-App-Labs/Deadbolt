@@ -132,6 +132,7 @@ class VaultSessionManager(
         keyFileBytes: SecretBytes? = null,
         enableBiometrics: Boolean = false
     ): Result<Unit> {
+        val startEpoch = autoLockController.securityEpoch
         var derivedCompositeKey: SecretBytes? = null
         var createdVault: Vault? = null
 
@@ -186,10 +187,25 @@ class VaultSessionManager(
                 }
             }
 
-            backupStateTracker.reset()
-            backupStateTracker.recordVaultMutation()
+            withContext(cryptoDispatcher) {
+                backupStateTracker.reset()
+                backupStateTracker.recordVaultMutation()
+            }
 
             sessionMutex.withLock {
+                if (isUnlockAbortedByLifecycle(startEpoch)) {
+                    wipeActiveSecretsLocked()
+                    vault.close()
+                    compositeKey.close()
+                    createdVault = null
+                    derivedCompositeKey = null
+                    autoLockController.setVaultUnlocked(false)
+                    _state.value = buildLockedState(
+                        lastLockReason = LockReason.SCREEN_OFF,
+                        biometricInvalidatedNotice = false
+                    )
+                    return Result.success(Unit)
+                }
                 wipeActiveSecretsLocked()
                 activeVault = vault
                 activeCompositeKey = compositeKey
@@ -268,6 +284,7 @@ class VaultSessionManager(
         secretKey128: SecretBytes? = null,
         keyFileBytes: SecretBytes? = null
     ): UnlockOutcome {
+        val startEpoch = autoLockController.securityEpoch
         var derivedCompositeKey: SecretBytes? = null
         var openedVault: Vault? = null
 
@@ -297,8 +314,15 @@ class VaultSessionManager(
             openedVault = vault
             derivedCompositeKey = compositeKey
 
-            val tier = biometricBlobStore.load()?.tier
+            val tier = withContext(cryptoDispatcher) { biometricBlobStore.load()?.tier }
             sessionMutex.withLock {
+                if (isUnlockAbortedByLifecycle(startEpoch)) {
+                    vault.close()
+                    compositeKey.close()
+                    openedVault = null
+                    derivedCompositeKey = null
+                    return UnlockOutcome.Cancelled
+                }
                 wipeActiveSecretsLocked()
                 activeVault = vault
                 activeCompositeKey = compositeKey
@@ -339,9 +363,10 @@ class VaultSessionManager(
             subtitle = "Authenticate to unwrap vault key"
         )
     ): UnlockOutcome {
-        val wrapped = biometricBlobStore.load()
+        val wrapped = withContext(cryptoDispatcher) { biometricBlobStore.load() }
             ?: return UnlockOutcome.UnexpectedError("Biometric unlock is not configured.")
 
+        val startEpoch = autoLockController.securityEpoch
         val unwrapResult = autoLockController.withSystemDialogExemption {
             biometricManager.unwrapDekWithBiometrics(wrapped, promptInfo)
         }
@@ -358,6 +383,12 @@ class VaultSessionManager(
                     }
                     openedVault = opened
                     sessionMutex.withLock {
+                        if (isUnlockAbortedByLifecycle(startEpoch)) {
+                            opened.close()
+                            compositeKey.close()
+                            openedVault = null
+                            return UnlockOutcome.Cancelled
+                        }
                         wipeActiveSecretsLocked()
                         activeVault = opened
                         activeCompositeKey = compositeKey
@@ -388,7 +419,7 @@ class VaultSessionManager(
             }
 
             is BiometricResult.KeyPermanentlyInvalidated -> {
-                biometricBlobStore.clear()
+                withContext(cryptoDispatcher) { biometricBlobStore.clear() }
                 biometricManager.deleteHardwareKey(wrapped.keyAlias)
                 performLockAndWipe(LockReason.BIOMETRIC_INVALIDATED, biometricInvalidated = true)
                 UnlockOutcome.BiometricInvalidated
@@ -821,14 +852,13 @@ class VaultSessionManager(
     // -------------------------------------------------------------------------
 
     suspend fun exportBackupViaSaf(): DocumentExportResult {
-        if (!vaultStorage.exists()) {
-            return DocumentExportResult.Error("No local vault file found to export.")
-        }
         val payload = try {
-            vaultStorage.readBytes()
+            withContext(cryptoDispatcher) {
+                if (!vaultStorage.exists()) null else vaultStorage.readBytes()
+            }
         } catch (t: Throwable) {
             return DocumentExportResult.Error(t.message ?: "Failed to read local vault file.")
-        }
+        } ?: return DocumentExportResult.Error("No local vault file found to export.")
         val now = clockEpochSeconds()
         val suggestedName = BackupFileNaming.formatBackupFileName(now)
 
@@ -836,7 +866,9 @@ class VaultSessionManager(
             documentBridge.exportEncryptedVault(suggestedName, payload)
         }
         if (result is DocumentExportResult.Success) {
-            backupStateTracker.recordExportSuccess(now, result.displayName)
+            withContext(cryptoDispatcher) {
+                backupStateTracker.recordExportSuccess(now, result.displayName)
+            }
         }
         return result
     }
@@ -908,7 +940,9 @@ class VaultSessionManager(
                     return@withLock ImportPreviewResult.VaultLocked
                 }
 
-                val diff = VaultMerger.diff(local = localVault, remote = remoteVault)
+                val diff = withContext(cryptoDispatcher) {
+                    VaultMerger.diff(local = localVault, remote = remoteVault)
+                }
                 val summary = buildVaultDiffSummary(localVault, remoteVault, diff)
 
                 pendingRemoteVault?.close()
@@ -1017,7 +1051,9 @@ class VaultSessionManager(
             mergedVault = null
             vaultRevisionCounter++
             wipePendingImportLocked()
-            backupStateTracker.recordVaultMutation()
+            withContext(cryptoDispatcher) {
+                backupStateTracker.recordVaultMutation()
+            }
             publishUnlockedLocked(mergeResult.mergedVault)
 
             val summary = MergeSummary(
@@ -1118,13 +1154,16 @@ class VaultSessionManager(
                 activeCompositeKey = derivedNewKey
                 newCompositeKey = null
 
-                val oldAlias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
-                biometricBlobStore.clear()
+                val oldAlias = withContext(cryptoDispatcher) {
+                    val alias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
+                    biometricBlobStore.clear()
+                    backupStateTracker.recordVaultMutation()
+                    alias
+                }
                 biometricManager.deleteHardwareKey(oldAlias)
                 activeHardwareTier = null
 
                 vaultRevisionCounter++
-                backupStateTracker.recordVaultMutation()
                 publishUnlockedLocked(vault)
                 Result.success(Unit)
             }
@@ -1243,8 +1282,11 @@ class VaultSessionManager(
     }
 
     suspend fun disableBiometrics() {
-        val alias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
-        biometricBlobStore.clear()
+        val alias = withContext(cryptoDispatcher) {
+            val loadedAlias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
+            biometricBlobStore.clear()
+            loadedAlias
+        }
         biometricManager.deleteHardwareKey(alias)
         sessionMutex.withLock {
             activeHardwareTier = null
@@ -1255,7 +1297,9 @@ class VaultSessionManager(
 
     suspend fun updateAutoLockConfig(config: AutoLockConfig) {
         autoLockController.updateConfig(config)
-        autoLockConfigStore?.save(config)
+        withContext(cryptoDispatcher) {
+            autoLockConfigStore?.save(config)
+        }
         sessionMutex.withLock {
             activeVault?.let { publishUnlockedLocked(it) }
         }
@@ -1269,8 +1313,13 @@ class VaultSessionManager(
     ): DocumentExportResult {
         val now = clockEpochSeconds()
         val suggestedName = BackupFileNaming.formatEmergencyKitFileName(now)
+        val laneLabel = if (writeOptions.kdfParams.parallelism == 1) {
+            "1 lane"
+        } else {
+            "${writeOptions.kdfParams.parallelism} lanes"
+        }
         val kdfSummary = "Argon2id (${writeOptions.kdfParams.memoryKiB / 1024} MiB, " +
-            "${writeOptions.kdfParams.iterations} iter, ${writeOptions.kdfParams.parallelism} lane) \u2022 KDBX 4.1"
+            "${writeOptions.kdfParams.iterations} iter, $laneLabel) \u2022 KDBX 4.1"
         val cleanHint = backupLocationHint.trim().ifEmpty { DEFAULT_BACKUP_LOCATION_HINT }
         val kitData = EmergencyKitData(
             vaultName = vaultName.trim().ifEmpty { "Personal Vault" },
@@ -1318,21 +1367,22 @@ class VaultSessionManager(
 
         var updatedVault: Vault? = null
         return try {
-            val mutated = mutator(currentVault)
-            updatedVault = mutated
-            withContext(cryptoDispatcher) {
+            val mutated = withContext(cryptoDispatcher) {
+                val nextVault = mutator(currentVault)
+                updatedVault = nextVault
                 VaultCredentials.fromCompositeKey(compositeKey).use { creds ->
-                    val kdbxBytes = codec.write(mutated, creds, writeOptions)
+                    val kdbxBytes = codec.write(nextVault, creds, writeOptions)
                     vaultStorage.writeAtomically(kdbxBytes) { written ->
                         codec.verifyContainerIntegrity(written, creds)
                     }
                 }
+                backupStateTracker.recordVaultMutation()
+                nextVault
             }
             currentVault.close()
             activeVault = mutated
             updatedVault = null
             vaultRevisionCounter++
-            backupStateTracker.recordVaultMutation()
             publishUnlockedLocked(mutated)
             Result.success(Unit)
         } catch (t: Throwable) {
@@ -1340,6 +1390,12 @@ class VaultSessionManager(
             Result.failure(t)
         }
     }
+
+    private fun isUnlockAbortedByLifecycle(startEpoch: Long): Boolean =
+        autoLockController.securityEpoch != startEpoch ||
+            (autoLockController.config.lockOnBackground &&
+                autoLockController.isInBackground &&
+                !autoLockController.isSystemDialogExempt)
 
     suspend fun pickKeyFileViaSaf(): KeyFileImportResult =
         autoLockController.withSystemDialogExemption {

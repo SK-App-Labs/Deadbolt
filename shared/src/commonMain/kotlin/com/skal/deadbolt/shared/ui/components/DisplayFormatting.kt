@@ -17,6 +17,13 @@ object DisplayFormatting {
     fun formatLanes(count: Int): String = pluralize(count, "lane", "lanes")
     fun formatItems(count: Int): String = pluralize(count, "item", "items")
     fun formatWords(count: Int): String = pluralize(count, "word", "words")
+    fun formatConflicts(count: Int): String = pluralize(count, "conflict")
+
+    fun formatByteSize(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${((bytes + 512L) / 1024L).coerceAtLeast(1L)} KiB"
+        else -> "${TimestampFormatter.formatOneDecimal(bytes / (1024.0 * 1024.0))} MiB"
+    }
 
     fun formatHardwareTierLabel(tier: HardwareSecurityTier?): String = when (tier) {
         HardwareSecurityTier.STRONGBOX -> "StrongBox"

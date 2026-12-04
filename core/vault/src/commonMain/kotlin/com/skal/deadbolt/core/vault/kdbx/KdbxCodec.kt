@@ -517,7 +517,11 @@ class KdbxCodec(
         dict.putUInt32(KdbxConstants.KDF_KEY_PARALLELISM, params.parallelism.toUInt())
         dict.putUInt64(KdbxConstants.KDF_KEY_MEMORY_BYTES, params.memoryKiB.toULong() * 1024UL)
         dict.putUInt64(KdbxConstants.KDF_KEY_ITERATIONS, params.iterations.toULong())
-        dict.putUInt32(KdbxConstants.KDF_KEY_VERSION, KdbxConstants.ARGON2_VERSION_13)
+        val argonVersionConst = when (params.version) {
+            Argon2Params.VERSION_10 -> KdbxConstants.ARGON2_VERSION_10
+            else -> KdbxConstants.ARGON2_VERSION_13
+        }
+        dict.putUInt32(KdbxConstants.KDF_KEY_VERSION, argonVersionConst)
         return dict
     }
 
@@ -533,24 +537,47 @@ class KdbxCodec(
 
         val salt = dict.getBytes(KdbxConstants.KDF_KEY_SALT)
             ?: throw VaultFormatException("Missing Argon2 salt 'S' in KdfParameters.")
-        if (salt.size < Argon2Params.MIN_SALT_LENGTH_BYTES) {
-            throw VaultFormatException("Argon2 salt length ${salt.size} is below minimum ${Argon2Params.MIN_SALT_LENGTH_BYTES}.")
+        if (salt.size < Argon2Params.MIN_SALT_LENGTH_BYTES || salt.size > MAX_ARGON2_SALT_BYTES) {
+            throw VaultFormatException(
+                "Argon2 salt length ${salt.size} out of bounds (${Argon2Params.MIN_SALT_LENGTH_BYTES}..$MAX_ARGON2_SALT_BYTES)."
+            )
         }
 
-        val parallelism = (dict.getUInt32(KdbxConstants.KDF_KEY_PARALLELISM)
-            ?: throw VaultFormatException("Missing Argon2 parallelism 'P'.")).toInt()
+        val parallelismUInt = dict.getUInt32(KdbxConstants.KDF_KEY_PARALLELISM)
+            ?: throw VaultFormatException("Missing Argon2 parallelism 'P'.")
+        if (parallelismUInt < 1u || parallelismUInt > MAX_ARGON2_PARALLELISM.toUInt()) {
+            throw VaultFormatException(
+                "Argon2 parallelism $parallelismUInt exceeds safe mobile limit ($MAX_ARGON2_PARALLELISM)."
+            )
+        }
+
         val memoryBytes = dict.getUInt64(KdbxConstants.KDF_KEY_MEMORY_BYTES)
             ?: throw VaultFormatException("Missing Argon2 memory 'M'.")
-        val iterations = dict.getUInt64(KdbxConstants.KDF_KEY_ITERATIONS)
-            ?: throw VaultFormatException("Missing Argon2 iterations 'I'.")
-        val version = dict.getUInt32(KdbxConstants.KDF_KEY_VERSION) ?: KdbxConstants.ARGON2_VERSION_13
-        if (version != KdbxConstants.ARGON2_VERSION_13 && version != KdbxConstants.ARGON2_VERSION_10) {
-            throw VaultFormatException("Unsupported Argon2 version: 0x${version.toString(16)}")
+        val memKiBULong = memoryBytes / 1024UL
+        if (memoryBytes % 1024UL != 0UL ||
+            memKiBULong < Argon2Params.MIN_MEMORY_KIB.toULong() ||
+            memKiBULong > MAX_ARGON2_MEMORY_KIB.toULong()
+        ) {
+            throw VaultFormatException(
+                "Argon2 memory (${memKiBULong / 1024UL} MiB) exceeds safe mobile limit (${MAX_ARGON2_MEMORY_KIB / 1024} MiB)."
+            )
         }
 
-        val memKiBULong = memoryBytes / 1024UL
-        if (memKiBULong > Int.MAX_VALUE.toULong() || iterations > Int.MAX_VALUE.toULong()) {
-            throw VaultFormatException("Argon2 parameters exceed supported bounds.")
+        val iterations = dict.getUInt64(KdbxConstants.KDF_KEY_ITERATIONS)
+            ?: throw VaultFormatException("Missing Argon2 iterations 'I'.")
+        if (iterations < Argon2Params.MIN_ITERATIONS.toULong() ||
+            iterations > MAX_ARGON2_ITERATIONS.toULong()
+        ) {
+            throw VaultFormatException(
+                "Argon2 iterations $iterations exceeds safe mobile limit ($MAX_ARGON2_ITERATIONS)."
+            )
+        }
+
+        val version = dict.getUInt32(KdbxConstants.KDF_KEY_VERSION) ?: KdbxConstants.ARGON2_VERSION_13
+        val argonVersion = when (version) {
+            KdbxConstants.ARGON2_VERSION_13 -> Argon2Params.VERSION_13
+            KdbxConstants.ARGON2_VERSION_10 -> Argon2Params.VERSION_10
+            else -> throw VaultFormatException("Unsupported Argon2 version: 0x${version.toString(16)}")
         }
 
         val params = try {
@@ -558,8 +585,9 @@ class KdbxCodec(
                 variant = variant,
                 memoryKiB = memKiBULong.toInt(),
                 iterations = iterations.toInt(),
-                parallelism = parallelism,
-                outputLengthBytes = Argon2Params.DEFAULT_OUTPUT_LENGTH_BYTES
+                parallelism = parallelismUInt.toInt(),
+                outputLengthBytes = Argon2Params.DEFAULT_OUTPUT_LENGTH_BYTES,
+                version = argonVersion
             )
         } catch (e: IllegalArgumentException) {
             throw VaultFormatException("Invalid Argon2 parameters in KDBX header: ${e.message}", e)
@@ -704,6 +732,11 @@ class KdbxCodec(
     }
 
     companion object {
+        const val MAX_ARGON2_MEMORY_KIB: Int = 262_144 // 256 MiB mobile OOM ceiling
+        const val MAX_ARGON2_ITERATIONS: Int = 100
+        const val MAX_ARGON2_PARALLELISM: Int = 16
+        const val MAX_ARGON2_SALT_BYTES: Int = 128
+
         private val HEADER_END_PADDING = byteArrayOf(0x0D, 0x0A, 0x0D, 0x0A)
     }
 }

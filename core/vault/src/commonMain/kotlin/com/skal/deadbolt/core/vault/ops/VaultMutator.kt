@@ -44,7 +44,12 @@ object VaultMutator {
         }
 
         val updatedRoot = insertInGroup(vault.rootGroup)
-        require(inserted) { "Target group $targetGroupUuid not found in vault." }
+        try {
+            require(inserted) { "Target group $targetGroupUuid not found in vault." }
+        } catch (t: Throwable) {
+            updatedRoot.close()
+            throw t
+        }
 
         // Remove any prior deletion tombstone if this UUID is being re-added
         val cleanedDeleted = vault.deletedObjects.filterNot { it.uuid == entry.uuid }
@@ -114,7 +119,12 @@ object VaultMutator {
         }
 
         val updatedRoot = updateInGroup(vault.rootGroup)
-        require(updated) { "Entry $entryUuid not found in vault." }
+        try {
+            require(updated) { "Entry $entryUuid not found in vault." }
+        } catch (t: Throwable) {
+            updatedRoot.close()
+            throw t
+        }
 
         return Vault(
             meta = vault.meta,
@@ -271,7 +281,12 @@ object VaultMutator {
         }
 
         val updatedRoot = remove(vault.rootGroup)
-        require(found) { "Entry $entryUuid not found in vault." }
+        try {
+            require(found) { "Entry $entryUuid not found in vault." }
+        } catch (t: Throwable) {
+            updatedRoot.close()
+            throw t
+        }
 
         val updatedTombstones = vault.deletedObjects
             .filterNot { it.uuid == entryUuid } + DeletedObject(entryUuid, nowEpochSeconds)

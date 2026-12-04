@@ -9,6 +9,7 @@ import kotlinx.cinterop.usePinned
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSData
 import platform.Foundation.NSDataWritingAtomic
+import platform.Foundation.NSDataWritingFileProtectionComplete
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
@@ -58,8 +59,75 @@ class IosFileAtomicByteStore(
 
     override fun exists(): Boolean = NSFileManager.defaultManager.fileExistsAtPath(filePath)
 
-    override fun readAllBytes(): ByteArray? {
-        val data = NSData.dataWithContentsOfFile(filePath) ?: return null
+    override fun readAllBytes(): ByteArray? = readBytesFromPath(filePath)
+
+    override fun writeAtomic(
+        bytes: ByteArray,
+        verifyBeforeCommit: (ByteArray) -> Unit
+    ) {
+        val fm = NSFileManager.defaultManager
+        val tempPath = "$filePath.tmp"
+        var committed = false
+        try {
+            val nsData = if (bytes.isEmpty()) {
+                NSData()
+            } else {
+                bytes.usePinned { pinned ->
+                    NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+                }
+            }
+            val writeOptions = NSDataWritingAtomic or NSDataWritingFileProtectionComplete
+            val wroteTemp = nsData.writeToFile(tempPath, options = writeOptions, error = null)
+            if (!wroteTemp) {
+                throw IllegalStateException("Failed to write temporary file atomically on iOS.")
+            }
+
+            val readBack = readBytesFromPath(tempPath)
+                ?: throw IllegalStateException("Failed to read back temporary file before commit.")
+            try {
+                if (!readBack.contentEquals(bytes)) {
+                    throw IllegalStateException("Temporary file byte verification failed before commit.")
+                }
+                verifyBeforeCommit(readBack)
+            } finally {
+                readBack.fill(0)
+            }
+
+            val targetUrl = NSURL.fileURLWithPath(filePath)
+            val tempUrl = NSURL.fileURLWithPath(tempPath)
+            if (fm.fileExistsAtPath(filePath)) {
+                val replaced = fm.replaceItemAtURL(
+                    originalItemURL = targetUrl,
+                    withItemAtURL = tempUrl,
+                    backupItemName = null,
+                    options = 0u,
+                    resultingItemURL = null,
+                    error = null
+                )
+                if (!replaced) {
+                    throw IllegalStateException("Atomic replaceItemAtURL failed on iOS.")
+                }
+            } else {
+                val moved = fm.moveItemAtURL(tempUrl, toURL = targetUrl, error = null)
+                if (!moved) {
+                    throw IllegalStateException("Atomic moveItemAtURL failed on iOS.")
+                }
+            }
+            committed = true
+            targetUrl.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
+        } finally {
+            if (!committed && fm.fileExistsAtPath(tempPath)) {
+                fm.removeItemAtPath(tempPath, error = null)
+            }
+        }
+    }
+
+    override fun delete() {
+        NSFileManager.defaultManager.removeItemAtPath(filePath, error = null)
+    }
+
+    private fun readBytesFromPath(path: String): ByteArray? {
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
         val len = data.length.toInt()
         if (len == 0) return ByteArray(0)
         val out = ByteArray(len)
@@ -67,22 +135,5 @@ class IosFileAtomicByteStore(
             memcpy(pinned.addressOf(0), data.bytes, data.length)
         }
         return out
-    }
-
-    override fun writeAtomic(bytes: ByteArray) {
-        val nsData = if (bytes.isEmpty()) {
-            NSData()
-        } else {
-            bytes.usePinned { pinned ->
-                NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
-            }
-        }
-        nsData.writeToFile(filePath, options = NSDataWritingAtomic, error = null)
-        NSURL.fileURLWithPath(filePath)
-            .setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-    }
-
-    override fun delete() {
-        NSFileManager.defaultManager.removeItemAtPath(filePath, error = null)
     }
 }

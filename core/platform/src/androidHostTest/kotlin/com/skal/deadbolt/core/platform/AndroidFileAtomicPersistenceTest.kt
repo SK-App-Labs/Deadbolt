@@ -55,4 +55,32 @@ class AndroidFileAtomicPersistenceTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun preCommitVerificationFailurePreservesExistingTargetFile() {
+        val tempDir = Files.createTempDirectory("deadbolt-atomic-verify").toFile()
+        try {
+            val target = File(tempDir, "deadbolt.kdbx")
+            val store = AndroidFileAtomicByteStore(target)
+            val original = "ORIGINAL_VALID_KDBX".encodeToByteArray()
+            store.writeAtomic(original)
+
+            val candidate = "NEW_CORRUPT_KDBX".encodeToByteArray()
+            var threw = false
+            try {
+                store.writeAtomic(candidate) {
+                    throw IllegalStateException("Simulated pre-commit HMAC/header verification failure")
+                }
+            } catch (_: IllegalStateException) {
+                threw = true
+            }
+            assertTrue(threw)
+            assertEquals("ORIGINAL_VALID_KDBX", store.readAllBytes()?.decodeToString())
+
+            val leftoverTemps = tempDir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+            assertTrue(leftoverTemps.isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -43,11 +43,12 @@ class ByteStoreVaultStorage(
         bytes: ByteArray,
         verifyWritten: (ByteArray) -> Unit
     ) {
-        verifyWritten(bytes)
-        store.writeAtomic(bytes)
-        val persisted = store.readAllBytes()
-            ?: throw VaultStorageException("Atomic write verification failed: persisted vault missing.")
-        verifyWritten(persisted)
+        try {
+            store.writeAtomic(bytes, verifyBeforeCommit = verifyWritten)
+        } catch (t: Throwable) {
+            if (t is VaultStorageException) throw t
+            throw VaultStorageException("Atomic vault write failed: ${t.message}", t)
+        }
     }
 
     override fun deleteIfExists(): Boolean {

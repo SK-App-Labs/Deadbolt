@@ -56,6 +56,12 @@ class AutoLockController(
     @Volatile
     private var systemDialogExemptionDepth: Int = 0
 
+    @Volatile
+    private var _securityEpoch: Long = 0L
+
+    @Volatile
+    private var _isInBackground: Boolean = false
+
     private var idleJob: Job? = null
     private var backgroundGraceJob: Job? = null
 
@@ -64,6 +70,13 @@ class AutoLockController(
 
     val isSystemDialogExempt: Boolean
         get() = systemDialogExemptionDepth > 0
+
+    /** Monotonic counter incremented on every screen-off, background lock, or explicit lock — even while locked. */
+    val securityEpoch: Long
+        get() = _securityEpoch
+
+    val isInBackground: Boolean
+        get() = _isInBackground
 
     fun updateConfig(newConfig: AutoLockConfig) {
         config = newConfig
@@ -89,14 +102,18 @@ class AutoLockController(
     }
 
     fun onAppBackgrounded() {
-        if (!vaultUnlocked) return
+        _isInBackground = true
         if (!config.lockOnBackground) return
         if (systemDialogExemptionDepth > 0) return
 
         val grace = config.backgroundGraceSeconds
         if (grace <= 0) {
-            lockNow(LockReason.BACKGROUNDED)
+            _securityEpoch++
+            if (vaultUnlocked) {
+                lockNow(LockReason.BACKGROUNDED)
+            }
         } else {
+            if (!vaultUnlocked) return
             backgroundGraceJob?.cancel()
             backgroundGraceJob = scope.launch {
                 delay(grace * 1_000L)
@@ -108,6 +125,7 @@ class AutoLockController(
     }
 
     fun onAppForegrounded() {
+        _isInBackground = false
         backgroundGraceJob?.cancel()
         backgroundGraceJob = null
         if (vaultUnlocked) {
@@ -116,13 +134,16 @@ class AutoLockController(
     }
 
     fun onScreenOff() {
-        if (!vaultUnlocked) return
         if (!config.lockOnScreenOff) return
-        // Screen-off ALWAYS overrides system dialog exemptions!
-        lockNow(LockReason.SCREEN_OFF)
+        // Screen-off ALWAYS bumps epoch & overrides system dialog exemptions, even during in-flight unlock!
+        _securityEpoch++
+        if (vaultUnlocked) {
+            lockNow(LockReason.SCREEN_OFF)
+        }
     }
 
     fun lockNow(reason: LockReason) {
+        _securityEpoch++
         val wasUnlocked = vaultUnlocked
         vaultUnlocked = false
         cancelTimers()

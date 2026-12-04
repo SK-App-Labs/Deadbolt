@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.skal.deadbolt.core.vault.model.EntryCategory
 import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.EntryDetailMetadata
@@ -315,179 +316,214 @@ fun EntryDetailScreen(
                 }
             }
 
+            val primaryIdentityLabel = when (detail.category) {
+                EntryCategory.CARD -> "Cardholder or Number"
+                EntryCategory.IDENTITY -> "Email or ID Number"
+                else -> "Username / Email"
+            }
+            val secretFieldLabel = when (detail.category) {
+                EntryCategory.CARD -> "CVV / PIN"
+                EntryCategory.IDENTITY -> "Personal Code / PIN"
+                else -> "Password"
+            }
+            val urlFieldLabel = when (detail.category) {
+                EntryCategory.CARD -> "Issuer Website"
+                else -> "Website / App URL"
+            }
+            val showPasswordSection = detail.category != EntryCategory.SECURE_NOTE || detail.hasPassword
+            val showStrengthPill = detail.hasPassword &&
+                (detail.category == null || detail.category == EntryCategory.LOGIN || detail.category == EntryCategory.PASSKEY)
+            val showPrimaryCard = detail.username.isNotBlank() || showPasswordSection ||
+                (detail.hasOtp && secrets.otpUri != null) || detail.url.isNotBlank()
+
             // Primary Credentials Card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(16.dp)
+            if (showPrimaryCard) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (detail.username.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Username / Email",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = detail.username,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    scope.launch { container.sessionManager.copyEntryUsername(detail.uuid) }
-                                }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        var hasAboveSection = false
+
+                        if (detail.username.isNotBlank()) {
+                            hasAboveSection = true
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy username")
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-
-                    // Password Row
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Password",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (detail.hasPassword) {
-                                PasswordStrengthPill(
-                                    report = secrets.passwordStrength,
-                                    expandable = true
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (detail.hasPassword) {
-                                    ColorCodedSecretText(
-                                        secret = secrets.password,
-                                        revealed = passwordRevealed,
-                                        style = DeadboltTypography.secretMonospace
-                                    )
-                                } else {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "(No password set)",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = primaryIdentityLabel,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = detail.username,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch { container.sessionManager.copyEntryUsername(detail.uuid) }
+                                    }
+                                ) {
+                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy $primaryIdentityLabel")
                                 }
                             }
-                            if (detail.hasPassword) {
+                        }
+
+                        if (showPasswordSection) {
+                            if (hasAboveSection) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            hasAboveSection = true
+                            // Password / Secret Row
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = secretFieldLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (showStrengthPill) {
+                                        PasswordStrengthPill(
+                                            report = secrets.passwordStrength,
+                                            expandable = true
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (detail.hasPassword) {
+                                            ColorCodedSecretText(
+                                                secret = secrets.password,
+                                                revealed = passwordRevealed,
+                                                style = DeadboltTypography.secretMonospace
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "(Not set)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (detail.hasPassword) {
+                                        IconButton(
+                                            onClick = {
+                                                container.autoLockController.onUserInteraction()
+                                                passwordRevealed = !passwordRevealed
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (passwordRevealed) {
+                                                    DeadboltIcons.VisibilityOff
+                                                } else {
+                                                    DeadboltIcons.Visibility
+                                                },
+                                                contentDescription = if (passwordRevealed) "Hide $secretFieldLabel" else "Reveal $secretFieldLabel"
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch { container.sessionManager.copyEntryPassword(detail.uuid) }
+                                            }
+                                        ) {
+                                            Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy $secretFieldLabel")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val otpSecret = secrets.otpUri
+                        if (detail.hasOtp && otpSecret != null) {
+                            if (hasAboveSection) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            hasAboveSection = true
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Two-Factor Code (2FA)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    ColorCodedSecretText(
+                                        secret = otpSecret,
+                                        revealed = otpRevealed,
+                                        style = DeadboltTypography.secretMonospace
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         container.autoLockController.onUserInteraction()
-                                        passwordRevealed = !passwordRevealed
+                                        otpRevealed = !otpRevealed
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = if (passwordRevealed) {
-                                            DeadboltIcons.VisibilityOff
-                                        } else {
-                                            DeadboltIcons.Visibility
-                                        },
-                                        contentDescription = if (passwordRevealed) "Hide password" else "Reveal password"
+                                        imageVector = if (otpRevealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
+                                        contentDescription = if (otpRevealed) "Hide 2FA" else "Reveal 2FA"
                                     )
                                 }
                                 IconButton(
                                     onClick = {
-                                        scope.launch { container.sessionManager.copyEntryPassword(detail.uuid) }
+                                        scope.launch { container.sessionManager.copyEntryOtp(detail.uuid) }
                                     }
                                 ) {
-                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy password")
+                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy 2FA")
                                 }
                             }
                         }
-                    }
 
-                    val otpSecret = secrets.otpUri
-                    if (detail.hasOtp && otpSecret != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Two-Factor Code (2FA)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                ColorCodedSecretText(
-                                    secret = otpSecret,
-                                    revealed = otpRevealed,
-                                    style = DeadboltTypography.secretMonospace
-                                )
+                        if (detail.url.isNotBlank()) {
+                            if (hasAboveSection) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
-                            IconButton(
-                                onClick = {
-                                    container.autoLockController.onUserInteraction()
-                                    otpRevealed = !otpRevealed
-                                }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = if (otpRevealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
-                                    contentDescription = if (otpRevealed) "Hide 2FA" else "Reveal 2FA"
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    scope.launch { container.sessionManager.copyEntryOtp(detail.uuid) }
-                                }
-                            ) {
-                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy 2FA")
-                            }
-                        }
-                    }
-
-                    if (detail.url.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Website / App URL",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = detail.url,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    container.secureClipboard.copyPlainText(
-                                        label = "${detail.title.ifBlank { "Entry" }} URL",
-                                        text = detail.url
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = urlFieldLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    container.autoLockController.onUserInteraction()
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = detail.url,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
-                            ) {
-                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy URL")
+                                IconButton(
+                                    onClick = {
+                                        container.secureClipboard.copyPlainText(
+                                            label = "${detail.title.ifBlank { "Entry" }} URL",
+                                            text = detail.url
+                                        )
+                                        container.autoLockController.onUserInteraction()
+                                    }
+                                ) {
+                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy URL")
+                                }
                             }
                         }
                     }
@@ -701,6 +737,7 @@ fun EntryDetailScreen(
                                         if (snap.hasPassword) {
                                             IconButton(
                                                 onClick = {
+                                                    container.autoLockController.onUserInteraction()
                                                     revealedHistoryIndices[snap.index] = !isRevealed
                                                 }
                                             ) {
@@ -744,7 +781,7 @@ fun EntryDetailScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(84.dp))
         }
     }
 
@@ -766,7 +803,7 @@ fun EntryDetailScreen(
                     )
                     Text(
                         text = if (detail.inRecycleBin) {
-                            "\"${detail.title}\" will be permanently erased and a KDBX deletion tombstone will be recorded. This cannot be undone."
+                            "\"${detail.title}\" will be permanently erased and cannot be restored. It will also stay deleted when you merge future backups."
                         } else {
                             "\"${detail.title}\" will move to Trash. You can restore it at any time before emptying Trash."
                         },

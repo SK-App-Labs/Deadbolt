@@ -303,7 +303,7 @@ fun VaultHomeScreen(
                     )
                     Text(
                         text = "This permanently deletes ${DisplayFormatting.formatItems(unlockedState.vaultSnapshot.recycleBinCount)} " +
-                            "from Trash and records KDBX deletion tombstones so future backup merges stay consistent. This cannot be undone.",
+                            "from Trash. These items will stay deleted if you merge older backups later. This cannot be undone.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -655,18 +655,20 @@ private fun VaultEntryCard(
                             }
                         }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        IconButton(onClick = onCopyPassword) {
-                            Icon(
-                                imageVector = DeadboltIcons.ContentCopy,
-                                contentDescription = "Copy password",
-                                modifier = Modifier.size(18.dp)
-                            )
+                    if (item.hasPassword) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            IconButton(onClick = onCopyPassword) {
+                                Icon(
+                                    imageVector = DeadboltIcons.ContentCopy,
+                                    contentDescription = "Copy password",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -699,7 +701,7 @@ private fun VaultEmptyStateCard(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "Add your first login, card, or secure note \u2014 or import and merge an existing encrypted KDBX 4 backup.",
+                    text = "Add your first login, card, or secure note \u2014 or import and merge an existing encrypted .kdbx backup.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

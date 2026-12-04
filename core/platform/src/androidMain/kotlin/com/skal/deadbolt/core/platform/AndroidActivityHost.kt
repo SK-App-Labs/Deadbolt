@@ -44,8 +44,10 @@ class AndroidActivityHost {
         if (activityRef?.get() === activity) {
             activityRef = null
             safLauncher = null
-            pendingContinuation?.cancel()
-            pendingContinuation = null
+            if (!activity.isChangingConfigurations) {
+                pendingContinuation?.cancel()
+                pendingContinuation = null
+            }
         }
     }
 

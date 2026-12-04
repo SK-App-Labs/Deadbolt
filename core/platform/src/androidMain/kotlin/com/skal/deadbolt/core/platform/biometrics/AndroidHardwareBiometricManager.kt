@@ -111,7 +111,7 @@ class AndroidHardwareBiometricBackend(
         }
 
         val runPrompt: suspend () -> BiometricResult<Pair<ByteArray, ByteArray>> = {
-            authenticateWithCipher(cipher, promptInfo) { authenticatedCipher ->
+            authenticateWithCipher(cipher, keyAlias, promptInfo) { authenticatedCipher ->
                 val encrypted = authenticatedCipher.doFinal(plaintext)
                 val iv = authenticatedCipher.iv.copyOf()
                 iv to encrypted
@@ -145,7 +145,7 @@ class AndroidHardwareBiometricBackend(
         }
 
         val runPrompt: suspend () -> BiometricResult<ByteArray> = {
-            authenticateWithCipher(cipher, promptInfo) { authenticatedCipher ->
+            authenticateWithCipher(cipher, keyAlias, promptInfo) { authenticatedCipher ->
                 authenticatedCipher.doFinal(ciphertextWithTag)
             }
         }
@@ -169,6 +169,7 @@ class AndroidHardwareBiometricBackend(
 
     private suspend fun <T> authenticateWithCipher(
         cipher: Cipher,
+        keyAlias: String,
         spec: BiometricPromptSpec,
         onCipherUnlocked: (Cipher) -> T
     ): BiometricResult<T> {
@@ -188,7 +189,7 @@ class AndroidHardwareBiometricBackend(
                     try {
                         cont.resume(BiometricResult.Success(onCipherUnlocked(unlockedCipher)))
                     } catch (_: KeyPermanentlyInvalidatedException) {
-                        deleteKey(spec.keyAlias)
+                        deleteKey(keyAlias)
                         cont.resume(BiometricResult.KeyPermanentlyInvalidated)
                     } catch (e: Throwable) {
                         cont.resume(BiometricResult.Error(-3, e.message ?: "Hardware cryptographic operation failed."))

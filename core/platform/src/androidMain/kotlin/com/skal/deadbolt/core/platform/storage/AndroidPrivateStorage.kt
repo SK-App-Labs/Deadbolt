@@ -29,7 +29,8 @@ class AndroidPrivateStorage(context: Context) : AppPrivateStorage {
 }
 
 /**
- * Crash-safe atomic single-file store (`*.tmp` -> flush + `fd.sync()` -> atomic move).
+ * Crash-safe atomic single-file store:
+ * `*.tmp` write -> flush + `fd.sync()` -> read-back byte equality + `verifyBeforeCommit` -> atomic move -> dir `fsync`.
  */
 class AndroidFileAtomicByteStore(
     private val targetFile: File
@@ -42,7 +43,10 @@ class AndroidFileAtomicByteStore(
         return targetFile.readBytes()
     }
 
-    override fun writeAtomic(bytes: ByteArray) {
+    override fun writeAtomic(
+        bytes: ByteArray,
+        verifyBeforeCommit: (ByteArray) -> Unit
+    ) {
         val parent = targetFile.absoluteFile.parentFile
             ?: throw IOException("Target file has no parent directory.")
         if (!parent.exists() && !parent.mkdirs()) {
@@ -57,6 +61,18 @@ class AndroidFileAtomicByteStore(
                 fos.flush()
                 fos.fd.sync()
             }
+
+            // Read back flushed temp file and verify BEFORE replacing the live file.
+            val readBack = tempFile.readBytes()
+            try {
+                if (!readBack.contentEquals(bytes)) {
+                    throw IOException("Atomic write pre-commit check failed: flushed temp bytes mismatch.")
+                }
+                verifyBeforeCommit(readBack)
+            } finally {
+                readBack.fill(0)
+            }
+
             try {
                 Files.move(
                     tempFile.toPath(),
@@ -72,6 +88,16 @@ class AndroidFileAtomicByteStore(
                     StandardCopyOption.REPLACE_EXISTING
                 )
                 moved = true
+            }
+
+            // Best-effort parent directory fsync to make rename durable across sudden power loss.
+            runCatching {
+                java.nio.channels.FileChannel.open(
+                    parent.toPath(),
+                    java.nio.file.StandardOpenOption.READ
+                ).use { dirChannel ->
+                    dirChannel.force(true)
+                }
             }
         } finally {
             if (!moved && tempFile.exists()) {

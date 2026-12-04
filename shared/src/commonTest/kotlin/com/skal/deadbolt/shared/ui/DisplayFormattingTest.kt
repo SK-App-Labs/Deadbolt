@@ -25,6 +25,16 @@ class DisplayFormattingTest {
 
         assertEquals("1 item", DisplayFormatting.formatItems(1))
         assertEquals("5 items", DisplayFormatting.formatItems(5))
+
+        assertEquals("1 conflict", DisplayFormatting.formatConflicts(1))
+        assertEquals("3 conflicts", DisplayFormatting.formatConflicts(3))
+    }
+
+    @Test
+    fun formatByteSizeHandlesBytesKibAndMib() {
+        assertEquals("512 B", DisplayFormatting.formatByteSize(512L))
+        assertEquals("1 KiB", DisplayFormatting.formatByteSize(1024L))
+        assertEquals("2.5 MiB", DisplayFormatting.formatByteSize((2.5 * 1024 * 1024).toLong()))
     }
 
     @Test

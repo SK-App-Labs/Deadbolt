@@ -37,7 +37,15 @@ class BackupStateTrackerTest {
     private class MemoryByteStore : AtomicByteStore {
         private var bytes: ByteArray? = null
         override fun readAllBytes(): ByteArray? = bytes?.copyOf()
-        override fun writeAtomic(bytes: ByteArray) { this.bytes = bytes.copyOf() }
+        override fun writeAtomic(bytes: ByteArray, verifyBeforeCommit: (ByteArray) -> Unit) {
+            val copy = bytes.copyOf()
+            try {
+                verifyBeforeCommit(copy)
+            } finally {
+                copy.fill(0)
+            }
+            this.bytes = bytes.copyOf()
+        }
         override fun delete() { bytes = null }
         override fun exists(): Boolean = bytes != null
     }
