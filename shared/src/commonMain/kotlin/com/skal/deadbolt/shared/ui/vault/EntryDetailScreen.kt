@@ -22,14 +22,19 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
@@ -48,16 +54,16 @@ import com.skal.deadbolt.shared.session.EntryDetailMetadata
 import com.skal.deadbolt.shared.session.EntrySecretBundle
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
-import com.skal.deadbolt.shared.ui.components.PasswordStrengthMeter
+import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
 import com.skal.deadbolt.shared.ui.components.SecureDialog
-import com.skal.deadbolt.shared.ui.components.TimestampFormatter
+import com.skal.deadbolt.shared.ui.components.formatLocalBackupTimestamp
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EntryDetailScreen(
     container: DeadboltAppContainer,
@@ -83,6 +89,7 @@ fun EntryDetailScreen(
     val revealedHistoryIndices = remember(entryUuid) { mutableStateMapOf<Int, Boolean>() }
     var historyExpanded by remember(entryUuid) { mutableStateOf(false) }
 
+    var showOverflowMenu by remember(entryUuid) { mutableStateOf(false) }
     var showDeleteConfirm by remember(entryUuid) { mutableStateOf(false) }
     var pendingRestoreHistoryIndex by remember(entryUuid) { mutableStateOf<Int?>(null) }
 
@@ -113,525 +120,613 @@ fun EntryDetailScreen(
         }
     }
 
-    if (isLoading) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = modifier.fillMaxSize()
-        ) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-
     val detail = metadata
     val secrets = secretBundle
-    if (detail == null || secrets == null) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = modifier.fillMaxSize().padding(24.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    if (showBackButton) {
+                        IconButton(onClick = onBack) {
+                            Icon(DeadboltIcons.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
+                title = {
+                    if (detail != null) {
+                        Column {
+                            Text(
+                                text = detail.title.ifBlank { "Untitled Entry" },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = categoryDisplayLabel(detail.category),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (detail != null) {
+                        if (!detail.inRecycleBin) {
+                            TextButton(onClick = onEdit) {
+                                Text("Edit")
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(DeadboltIcons.MoreVert, contentDescription = "Entry actions")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                if (detail.inRecycleBin) {
+                                    DropdownMenuItem(
+                                        text = { Text("Restore to Vault") },
+                                        leadingIcon = {
+                                            Icon(DeadboltIcons.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            scope.launch {
+                                                container.sessionManager.restoreEntryFromRecycleBin(detail.uuid)
+                                                    .onSuccess { onDeletedOrMoved("Entry restored to Vault.") }
+                                                    .onFailure { onShowMessage(it.message ?: "Restore failed.") }
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Delete Permanently",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                DeadboltIcons.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showDeleteConfirm = true
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Move to Trash",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                DeadboltIcons.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showDeleteConfirm = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        },
+        modifier = modifier.fillMaxSize()
+    ) { innerPadding ->
+        if (isLoading) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().padding(innerPadding)
             ) {
-                Text("Entry no longer available.", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = onBack) { Text("Back to Vault") }
+                CircularProgressIndicator()
             }
-        }
-        return
-    }
-
-    val secColors = DeadboltThemeTokens.securityColors
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Header Action Row
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (showBackButton) {
-                IconButton(onClick = onBack) {
-                    Icon(DeadboltIcons.ArrowBack, contentDescription = "Back")
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = detail.title.ifBlank { "Untitled Entry" },
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = categoryDisplayLabel(detail.category),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (!detail.inRecycleBin) {
-                OutlinedButton(onClick = onEdit) {
-                    Icon(DeadboltIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Edit")
-                }
-            }
+            return@Scaffold
         }
 
-        if (detail.inRecycleBin) {
-            Surface(
-                color = secColors.warningContainer,
-                contentColor = secColors.onWarningContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+        if (detail == null || secrets == null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp)
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(14.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "This entry is in the Recycle Bin.",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    container.sessionManager.restoreEntryFromRecycleBin(detail.uuid)
-                                        .onSuccess { onDeletedOrMoved("Entry restored to Vault.") }
-                                        .onFailure { onShowMessage(it.message ?: "Restore failed.") }
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(DeadboltIcons.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Restore")
-                        }
-                        OutlinedButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(DeadboltIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete Forever")
-                        }
+                    Text("Entry no longer available.", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = onBack, shape = RoundedCornerShape(14.dp)) {
+                        Text("Back to Vault")
                     }
                 }
             }
+            return@Scaffold
         }
 
-        // Primary Credential Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+        val secColors = DeadboltThemeTokens.securityColors
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                // Username Row
-                if (detail.username.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+            if (detail.inRecycleBin) {
+                Surface(
+                    color = secColors.warningContainer,
+                    contentColor = secColors.onWarningContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Username / Email",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = detail.username,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                scope.launch { container.sessionManager.copyEntryUsername(detail.uuid) }
-                            }
-                        ) {
-                            Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy username")
-                        }
-                    }
-                    HorizontalDivider()
-                }
-
-                // Password Row
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Password",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            if (detail.hasPassword) {
-                                ColorCodedSecretText(
-                                    secret = secrets.password,
-                                    revealed = passwordRevealed,
-                                    style = DeadboltTypography.secretMonospace
-                                )
-                            } else {
-                                Text(
-                                    text = "(No password set)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (detail.hasPassword) {
-                            IconButton(
+                        Text(
+                            text = "This entry is in Trash.",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
                                 onClick = {
-                                    container.autoLockController.onUserInteraction()
-                                    passwordRevealed = !passwordRevealed
-                                }
+                                    scope.launch {
+                                        container.sessionManager.restoreEntryFromRecycleBin(detail.uuid)
+                                            .onSuccess { onDeletedOrMoved("Entry restored to Vault.") }
+                                            .onFailure { onShowMessage(it.message ?: "Restore failed.") }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = if (passwordRevealed) {
-                                        DeadboltIcons.VisibilityOff
-                                    } else {
-                                        DeadboltIcons.Visibility
-                                    },
-                                    contentDescription = if (passwordRevealed) "Hide password" else "Reveal password"
-                                )
+                                Icon(DeadboltIcons.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restore")
                             }
-                            IconButton(
-                                onClick = {
-                                    scope.launch { container.sessionManager.copyEntryPassword(detail.uuid) }
-                                }
+                            OutlinedButton(
+                                onClick = { showDeleteConfirm = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy password")
+                                Icon(DeadboltIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete Forever")
                             }
-                        }
-                    }
-
-                    if (detail.hasPassword) {
-                        PasswordStrengthMeter(report = secrets.passwordStrength)
-                    }
-                }
-
-                // TOTP Row (if present)
-                val otpSecret = secrets.otpUri
-                if (detail.hasOtp && otpSecret != null) {
-                    HorizontalDivider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "TOTP Seed / URI",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            ColorCodedSecretText(
-                                secret = otpSecret,
-                                revealed = otpRevealed,
-                                style = DeadboltTypography.secretMonospace
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                container.autoLockController.onUserInteraction()
-                                otpRevealed = !otpRevealed
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (otpRevealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
-                                contentDescription = if (otpRevealed) "Hide TOTP" else "Reveal TOTP"
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                scope.launch { container.sessionManager.copyEntryOtp(detail.uuid) }
-                            }
-                        ) {
-                            Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy TOTP")
-                        }
-                    }
-                }
-
-                // URL Row (if present)
-                if (detail.url.isNotBlank()) {
-                    HorizontalDivider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Website / App URL",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = detail.url,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                container.secureClipboard.copyPlainText(
-                                    label = "${detail.title.ifBlank { "Entry" }} URL",
-                                    text = detail.url
-                                )
-                                container.autoLockController.onUserInteraction()
-                            }
-                        ) {
-                            Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy URL")
                         }
                     }
                 }
             }
-        }
 
-        // Custom Fields Card
-        if (detail.customFields.isNotEmpty()) {
+            // Primary Credentials Card
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    Text(
-                        text = "Custom Fields",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    detail.customFields.forEachIndexed { idx, field ->
-                        if (idx > 0) HorizontalDivider()
+                    if (detail.username.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (field.isProtected) "${field.name} (Protected)" else field.name,
+                                    text = "Username / Email",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = detail.username,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch { container.sessionManager.copyEntryUsername(detail.uuid) }
+                                }
+                            ) {
+                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy username")
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
+                    // Password Row
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Password",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (detail.hasPassword) {
+                                PasswordStrengthPill(
+                                    report = secrets.passwordStrength,
+                                    expandable = true
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (detail.hasPassword) {
+                                    ColorCodedSecretText(
+                                        secret = secrets.password,
+                                        revealed = passwordRevealed,
+                                        style = DeadboltTypography.secretMonospace
+                                    )
+                                } else {
+                                    Text(
+                                        text = "(No password set)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (detail.hasPassword) {
+                                IconButton(
+                                    onClick = {
+                                        container.autoLockController.onUserInteraction()
+                                        passwordRevealed = !passwordRevealed
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (passwordRevealed) {
+                                            DeadboltIcons.VisibilityOff
+                                        } else {
+                                            DeadboltIcons.Visibility
+                                        },
+                                        contentDescription = if (passwordRevealed) "Hide password" else "Reveal password"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch { container.sessionManager.copyEntryPassword(detail.uuid) }
+                                    }
+                                ) {
+                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy password")
+                                }
+                            }
+                        }
+                    }
+
+                    val otpSecret = secrets.otpUri
+                    if (detail.hasOtp && otpSecret != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Two-Factor Code (2FA)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                if (field.isProtected) {
-                                    val protectedSecret = secrets.protectedCustomFields[field.name]
-                                    if (protectedSecret != null) {
-                                        ColorCodedSecretText(
-                                            secret = protectedSecret,
-                                            revealed = revealedCustomFields[field.name] == true,
-                                            style = DeadboltTypography.secretMonospace
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = field.plainValue.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                            if (field.isProtected) {
-                                val isShown = revealedCustomFields[field.name] == true
-                                IconButton(
-                                    onClick = {
-                                        container.autoLockController.onUserInteraction()
-                                        revealedCustomFields[field.name] = !isShown
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = if (isShown) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
-                                        contentDescription = "Toggle custom field visibility"
-                                    )
-                                }
+                                ColorCodedSecretText(
+                                    secret = otpSecret,
+                                    revealed = otpRevealed,
+                                    style = DeadboltTypography.secretMonospace
+                                )
                             }
                             IconButton(
                                 onClick = {
-                                    scope.launch {
-                                        container.sessionManager.copyProtectedCustomField(detail.uuid, field.name)
-                                    }
+                                    container.autoLockController.onUserInteraction()
+                                    otpRevealed = !otpRevealed
                                 }
                             ) {
-                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy ${field.name}")
+                                Icon(
+                                    imageVector = if (otpRevealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
+                                    contentDescription = if (otpRevealed) "Hide 2FA" else "Reveal 2FA"
+                                )
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Notes & Tags Card
-        if (detail.notes.isNotBlank() || detail.tags.isNotEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    if (detail.notes.isNotBlank()) {
-                        Text(
-                            text = "Notes",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = detail.notes,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    if (detail.tags.isNotEmpty()) {
-                        if (detail.notes.isNotBlank()) HorizontalDivider()
-                        Text(
-                            text = "Tags",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            detail.tags.forEach { tag ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "#$tag",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                            IconButton(
+                                onClick = {
+                                    scope.launch { container.sessionManager.copyEntryOtp(detail.uuid) }
                                 }
+                            ) {
+                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy 2FA")
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // Collapsible Password History Accordion
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            container.autoLockController.onUserInteraction()
-                            historyExpanded = !historyExpanded
-                        }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = DeadboltIcons.History,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Password History (${detail.history.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    Icon(
-                        imageVector = if (historyExpanded) DeadboltIcons.ExpandLess else DeadboltIcons.ExpandMore,
-                        contentDescription = if (historyExpanded) "Collapse history" else "Expand history"
-                    )
-                }
-
-                if (historyExpanded) {
-                    Spacer(Modifier.height(10.dp))
-                    if (detail.history.isEmpty()) {
-                        Text(
-                            text = "Previous versions are automatically archived here whenever you edit this entry.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        detail.history.asReversed().forEachIndexed { displayIdx, snap ->
-                            if (displayIdx > 0) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                            }
-                            val histPassword = secrets.historyPasswords[snap.index]
-                            val isRevealed = revealedHistoryIndices[snap.index] == true
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (detail.url.isNotBlank()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = TimestampFormatter.formatDateTimeUtc(snap.modifiedEpochSeconds),
+                                    text = "Website / App URL",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "${snap.title.ifBlank { "Untitled" }} \u2022 ${snap.username.ifBlank { "No username" }}",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = detail.url,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        if (histPassword != null && snap.hasPassword) {
+                            }
+                            IconButton(
+                                onClick = {
+                                    container.secureClipboard.copyPlainText(
+                                        label = "${detail.title.ifBlank { "Entry" }} URL",
+                                        text = detail.url
+                                    )
+                                    container.autoLockController.onUserInteraction()
+                                }
+                            ) {
+                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy URL")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom Fields Card
+            if (detail.customFields.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Text(
+                            text = "Custom Fields",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        detail.customFields.forEachIndexed { idx, field ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = field.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    if (field.isProtected) {
+                                        val protectedSecret = secrets.protectedCustomFields[field.name]
+                                        if (protectedSecret != null) {
                                             ColorCodedSecretText(
-                                                secret = histPassword,
-                                                revealed = isRevealed,
+                                                secret = protectedSecret,
+                                                revealed = revealedCustomFields[field.name] == true,
                                                 style = DeadboltTypography.secretMonospace
                                             )
-                                        } else {
-                                            Text(
-                                                text = "(Empty password)",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = field.plainValue.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                }
+                                if (field.isProtected) {
+                                    val isShown = revealedCustomFields[field.name] == true
+                                    IconButton(
+                                        onClick = {
+                                            container.autoLockController.onUserInteraction()
+                                            revealedCustomFields[field.name] = !isShown
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isShown) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
+                                            contentDescription = "Toggle custom field visibility"
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            container.sessionManager.copyProtectedCustomField(detail.uuid, field.name)
                                         }
                                     }
-                                    if (snap.hasPassword) {
-                                        IconButton(
-                                            onClick = {
-                                                revealedHistoryIndices[snap.index] = !isRevealed
+                                ) {
+                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy ${field.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Notes & Tags Card
+            if (detail.notes.isNotBlank() || detail.tags.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        if (detail.notes.isNotBlank()) {
+                            Text(
+                                text = "Notes",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = detail.notes,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (detail.tags.isNotEmpty()) {
+                            if (detail.notes.isNotBlank()) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = "Tags",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                detail.tags.forEach { tag ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "#$tag",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Password History Accordion (omitted completely when empty)
+            if (detail.history.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    container.autoLockController.onUserInteraction()
+                                    historyExpanded = !historyExpanded
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = DeadboltIcons.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Password History (${detail.history.size})",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            Icon(
+                                imageVector = if (historyExpanded) DeadboltIcons.ExpandLess else DeadboltIcons.ChevronDown,
+                                contentDescription = if (historyExpanded) "Collapse history" else "Expand history"
+                            )
+                        }
+
+                        if (historyExpanded) {
+                            Spacer(Modifier.height(10.dp))
+                            detail.history.asReversed().forEachIndexed { displayIdx, snap ->
+                                if (displayIdx > 0) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                                val histPassword = secrets.historyPasswords[snap.index]
+                                val isRevealed = revealedHistoryIndices[snap.index] == true
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = formatLocalBackupTimestamp(snap.modifiedEpochSeconds),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${snap.title.ifBlank { "Untitled" }} \u2022 ${snap.username.ifBlank { "No username" }}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            if (histPassword != null && snap.hasPassword) {
+                                                ColorCodedSecretText(
+                                                    secret = histPassword,
+                                                    revealed = isRevealed,
+                                                    style = DeadboltTypography.secretMonospace
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "(Empty password)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isRevealed) {
-                                                    DeadboltIcons.VisibilityOff
-                                                } else {
-                                                    DeadboltIcons.Visibility
-                                                },
-                                                contentDescription = "Reveal historical password"
-                                            )
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    container.sessionManager.copyHistoryPassword(detail.uuid, snap.index)
+                                        if (snap.hasPassword) {
+                                            IconButton(
+                                                onClick = {
+                                                    revealedHistoryIndices[snap.index] = !isRevealed
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isRevealed) {
+                                                        DeadboltIcons.VisibilityOff
+                                                    } else {
+                                                        DeadboltIcons.Visibility
+                                                    },
+                                                    contentDescription = "Reveal historical password"
+                                                )
                                             }
-                                        ) {
-                                            Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy historical password")
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        container.sessionManager.copyHistoryPassword(detail.uuid, snap.index)
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy historical password")
+                                            }
                                         }
-                                    }
-                                    if (!detail.inRecycleBin) {
-                                        TextButton(onClick = { pendingRestoreHistoryIndex = snap.index }) {
-                                            Text("Restore")
+                                        if (!detail.inRecycleBin) {
+                                            TextButton(onClick = { pendingRestoreHistoryIndex = snap.index }) {
+                                                Text("Restore")
+                                            }
                                         }
                                     }
                                 }
@@ -640,51 +735,24 @@ fun EntryDetailScreen(
                     }
                 }
             }
-        }
 
-        // Timestamps & Danger Actions
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                Text(
-                    text = "Created: ${TimestampFormatter.formatDateTimeUtc(detail.createdEpochSeconds)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Last Modified: ${TimestampFormatter.formatDateTimeUtc(detail.lastModifiedEpochSeconds)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (!detail.inRecycleBin) {
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { showDeleteConfirm = true },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(DeadboltIcons.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Move to Recycle Bin")
-                    }
-                }
-            }
+            // Quiet Metadata Footer
+            Text(
+                text = "Updated ${formatLocalBackupTimestamp(detail.lastModifiedEpochSeconds)} \u2022 " +
+                    "Created ${formatLocalBackupTimestamp(detail.createdEpochSeconds)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.height(24.dp))
         }
     }
 
-    if (showDeleteConfirm) {
+    if (showDeleteConfirm && detail != null) {
         SecureDialog(onDismissRequest = { showDeleteConfirm = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 tonalElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -693,14 +761,14 @@ fun EntryDetailScreen(
                     modifier = Modifier.padding(20.dp)
                 ) {
                     Text(
-                        text = if (detail.inRecycleBin) "Delete Entry Permanently?" else "Move to Recycle Bin?",
+                        text = if (detail.inRecycleBin) "Delete Entry Permanently?" else "Move to Trash?",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
                         text = if (detail.inRecycleBin) {
                             "\"${detail.title}\" will be permanently erased and a KDBX deletion tombstone will be recorded. This cannot be undone."
                         } else {
-                            "\"${detail.title}\" will move to the Recycle Bin. You can restore it at any time before emptying the bin."
+                            "\"${detail.title}\" will move to Trash. You can restore it at any time before emptying Trash."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -722,7 +790,7 @@ fun EntryDetailScreen(
                                     }
                                     res.onSuccess {
                                         onDeletedOrMoved(
-                                            if (detail.inRecycleBin) "Entry permanently deleted." else "Moved to Recycle Bin."
+                                            if (detail.inRecycleBin) "Entry permanently deleted." else "Moved to Trash."
                                         )
                                     }.onFailure { err ->
                                         onShowMessage(err.message ?: "Operation failed.")
@@ -734,7 +802,7 @@ fun EntryDetailScreen(
                                 contentColor = MaterialTheme.colorScheme.onError
                             )
                         ) {
-                            Text(if (detail.inRecycleBin) "Delete Forever" else "Move to Bin")
+                            Text(if (detail.inRecycleBin) "Delete Forever" else "Move to Trash")
                         }
                     }
                 }
@@ -743,11 +811,11 @@ fun EntryDetailScreen(
     }
 
     val restoreIdx = pendingRestoreHistoryIndex
-    if (restoreIdx != null) {
+    if (restoreIdx != null && detail != null) {
         SecureDialog(onDismissRequest = { pendingRestoreHistoryIndex = null }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 tonalElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {

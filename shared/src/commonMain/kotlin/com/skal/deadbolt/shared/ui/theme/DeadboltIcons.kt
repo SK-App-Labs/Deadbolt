@@ -8,27 +8,36 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Lightweight, zero-dependency Compose [ImageVector] icons for Deadbolt's security UI.
+ * Lightweight, zero-dependency Compose [ImageVector] icons for Deadbolt's minimalist Material 3 UI.
+ * Standardized on a 24dp viewport with 1.9f rounded stroke geometry.
  */
 object DeadboltIcons {
+
+    private const val STROKE_WIDTH: Float = 1.9f
 
     val Shield: ImageVector by lazy {
         icon("Shield") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
-                moveTo(12f, 2f)
-                lineTo(4f, 5.5f)
-                verticalLineTo(11.5f)
-                curveTo(4f, 16.5f, 7.4f, 20.8f, 12f, 22f)
-                curveTo(16.6f, 20.8f, 20f, 16.5f, 20f, 11.5f)
-                verticalLineTo(5.5f)
+                moveTo(12f, 2.5f)
+                lineTo(4.5f, 5.8f)
+                verticalLineTo(11.3f)
+                curveTo(4.5f, 16.2f, 7.7f, 20.3f, 12f, 21.5f)
+                curveTo(16.3f, 20.3f, 19.5f, 16.2f, 19.5f, 11.3f)
+                verticalLineTo(5.8f)
                 close()
+                moveTo(9.2f, 12.1f)
+                lineTo(11.2f, 14.1f)
+                lineTo(15.1f, 10.2f)
             }
         }
     }
@@ -37,19 +46,24 @@ object DeadboltIcons {
         icon("Lock") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
-                moveTo(6f, 11f)
-                horizontalLineTo(18f)
-                verticalLineTo(20f)
-                horizontalLineTo(6f)
+                moveTo(6.5f, 11f)
+                horizontalLineTo(17.5f)
+                curveTo(18.3f, 11f, 19f, 11.7f, 19f, 12.5f)
+                verticalLineTo(19f)
+                curveTo(19f, 19.8f, 18.3f, 20.5f, 17.5f, 20.5f)
+                horizontalLineTo(6.5f)
+                curveTo(5.7f, 20.5f, 5f, 19.8f, 5f, 19f)
+                verticalLineTo(12.5f)
+                curveTo(5f, 11.7f, 5.7f, 11f, 6.5f, 11f)
                 close()
-                moveTo(8f, 11f)
-                verticalLineTo(7.5f)
-                curveTo(8f, 5.3f, 9.8f, 3.5f, 12f, 3.5f)
-                curveTo(14.2f, 3.5f, 16f, 5.3f, 16f, 7.5f)
+                moveTo(8.2f, 11f)
+                verticalLineTo(7.7f)
+                curveTo(8.2f, 5.4f, 9.9f, 3.5f, 12f, 3.5f)
+                curveTo(14.1f, 3.5f, 15.8f, 5.4f, 15.8f, 7.7f)
                 verticalLineTo(11f)
             }
         }
@@ -59,21 +73,19 @@ object DeadboltIcons {
         icon("Key") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
-                moveTo(7.5f, 14.5f)
-                curveTo(5.5f, 14.5f, 4f, 13f, 4f, 11f)
-                curveTo(4f, 9f, 5.5f, 7.5f, 7.5f, 7.5f)
-                curveTo(9.5f, 7.5f, 11f, 9f, 11f, 11f)
-                curveTo(11f, 13f, 9.5f, 14.5f, 7.5f, 14.5f)
-                moveTo(11f, 11f)
+                moveTo(7.5f, 15f)
+                arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 7.5f, 8f)
+                arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 7.5f, 15f)
+                moveTo(11f, 11.5f)
                 horizontalLineTo(20f)
-                moveTo(17f, 11f)
-                verticalLineTo(14f)
-                moveTo(20f, 11f)
-                verticalLineTo(14f)
+                moveTo(17f, 11.5f)
+                verticalLineTo(14.5f)
+                moveTo(20f, 11.5f)
+                verticalLineTo(14.5f)
             }
         }
     }
@@ -82,23 +94,30 @@ object DeadboltIcons {
         icon("Settings") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
-                moveTo(12f, 8.5f)
-                curveTo(10.1f, 8.5f, 8.5f, 10.1f, 8.5f, 12f)
-                curveTo(8.5f, 13.9f, 10.1f, 15.5f, 12f, 15.5f)
-                curveTo(13.9f, 15.5f, 15.5f, 13.9f, 15.5f, 12f)
-                curveTo(15.5f, 10.1f, 13.9f, 8.5f, 12f, 8.5f)
-                moveTo(12f, 3f)
-                verticalLineTo(5.5f)
-                moveTo(12f, 18.5f)
-                verticalLineTo(21f)
-                moveTo(3f, 12f)
-                horizontalLineTo(5.5f)
-                moveTo(18.5f, 12f)
-                horizontalLineTo(21f)
+                // Symmetrical 8-tooth rounded gear via polar loop
+                val cx = 12f
+                val cy = 12f
+                val teeth = 8
+                val innerR = 6.7f
+                val outerR = 9.3f
+                val steps = teeth * 4
+                for (i in 0 until steps) {
+                    val angle = (2.0 * PI * i / steps) - (PI / 2.0)
+                    val phase = i % 4
+                    val r = if (phase == 1 || phase == 2) outerR else innerR
+                    val x = cx + (r * cos(angle)).toFloat()
+                    val y = cy + (r * sin(angle)).toFloat()
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+                // Inner 3f center circle
+                moveTo(12f, 9f)
+                arcTo(3f, 3f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 15f)
+                arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 12f, 9f)
             }
         }
     }
@@ -107,7 +126,7 @@ object DeadboltIcons {
         icon("Backup") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -128,7 +147,7 @@ object DeadboltIcons {
         icon("Biometric") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
                 pathFillType = PathFillType.NonZero
@@ -151,7 +170,7 @@ object DeadboltIcons {
         icon("Visibility") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -171,7 +190,7 @@ object DeadboltIcons {
         icon("VisibilityOff") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -193,7 +212,7 @@ object DeadboltIcons {
         icon("ContentCopy") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -215,7 +234,7 @@ object DeadboltIcons {
         icon("UploadFile") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -238,7 +257,7 @@ object DeadboltIcons {
         icon("Download") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -257,7 +276,7 @@ object DeadboltIcons {
         icon("Search") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -273,7 +292,7 @@ object DeadboltIcons {
         icon("Close") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -289,7 +308,7 @@ object DeadboltIcons {
         icon("Add") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -305,7 +324,7 @@ object DeadboltIcons {
         icon("Edit") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -323,7 +342,7 @@ object DeadboltIcons {
         icon("Delete") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -345,7 +364,7 @@ object DeadboltIcons {
         icon("Restore") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -366,7 +385,7 @@ object DeadboltIcons {
         icon("ArrowBack") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -383,7 +402,7 @@ object DeadboltIcons {
         icon("Refresh") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -403,7 +422,7 @@ object DeadboltIcons {
         icon("History") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -420,7 +439,7 @@ object DeadboltIcons {
         icon("Person") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -438,7 +457,7 @@ object DeadboltIcons {
         icon("Check") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -453,7 +472,7 @@ object DeadboltIcons {
         icon("Warning") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -473,7 +492,7 @@ object DeadboltIcons {
         icon("AutoAwesome") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -494,7 +513,7 @@ object DeadboltIcons {
         icon("ExpandMore") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -509,7 +528,7 @@ object DeadboltIcons {
         icon("ExpandLess") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -524,7 +543,7 @@ object DeadboltIcons {
         icon("Merge") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = STROKE_WIDTH,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {
@@ -535,6 +554,91 @@ object DeadboltIcons {
                 moveTo(17f, 4f)
                 verticalLineTo(11f)
                 lineTo(12f, 15f)
+            }
+        }
+    }
+
+    val MoreVert: ImageVector by lazy {
+        icon("MoreVert") {
+            for (y in listOf(6f, 12f, 18f)) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(12f, y - 1.5f)
+                    arcTo(1.5f, 1.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, y + 1.5f)
+                    arcTo(1.5f, 1.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 12f, y - 1.5f)
+                }
+            }
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        icon("ChevronDown") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 9f)
+                lineTo(12f, 15f)
+                lineTo(18f, 9f)
+            }
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        icon("ChevronRight") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9f, 6f)
+                lineTo(15f, 12f)
+                lineTo(9f, 18f)
+            }
+        }
+    }
+
+    val Description: ImageVector by lazy {
+        icon("Description") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 3f)
+                horizontalLineTo(14f)
+                lineTo(18f, 7f)
+                verticalLineTo(21f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(14f, 3f)
+                verticalLineTo(7f)
+                horizontalLineTo(18f)
+                moveTo(9f, 12f)
+                horizontalLineTo(15f)
+                moveTo(9f, 16f)
+                horizontalLineTo(15f)
+            }
+        }
+    }
+
+    val Timer: ImageVector by lazy {
+        icon("Timer") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9.5f, 3f)
+                horizontalLineTo(14.5f)
+                moveTo(12f, 13f)
+                lineTo(15f, 10f)
+                moveTo(12f, 6f)
+                arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 11.99f, 6f)
             }
         }
     }

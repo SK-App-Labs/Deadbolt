@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,12 +37,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.memory.SecretChars
 import com.skal.deadbolt.core.generator.SecretCharClass
@@ -57,7 +61,7 @@ import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
 
 /**
  * Renders a [SecretChars] in high-legibility monospace with semantic character-class color coding
- * (`LETTER`, `DIGIT`, `SYMBOL`, `SEPARATOR`) directly via `useChars`, or masked bullets when hidden.
+ * (`LETTER`, `DIGIT`, `SYMBOL`, `SEPARATOR`) directly via `useChars`, or a fixed-length mask when hidden.
  */
 @Composable
 fun ColorCodedSecretText(
@@ -70,7 +74,7 @@ fun ColorCodedSecretText(
     val securityColors = DeadboltThemeTokens.securityColors
     if (!revealed || secret.isDestroyed) {
         Text(
-            text = "••••••••••••••••",
+            text = SecretMasking.FIXED_SECRET_MASK,
             style = style,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier
@@ -103,6 +107,7 @@ fun ColorCodedSecretText(
 
 /**
  * Compact verified offline trust indicator with optional hardware security tier badge.
+ * Used exclusively inside the About & Security Verification sheet.
  */
 @Composable
 fun ZeroNetworkBadge(
@@ -114,24 +119,24 @@ fun ZeroNetworkBadge(
         HardwareSecurityTier.STRONGBOX -> " \u2022 StrongBox"
         HardwareSecurityTier.TEE -> " \u2022 Hardware TEE"
         HardwareSecurityTier.SECURE_ENCLAVE -> " \u2022 Secure Enclave"
-        else -> ""
+        HardwareSecurityTier.UNAVAILABLE, null -> ""
     }
     Surface(
         color = secColors.verifiedContainer,
         contentColor = secColors.onVerifiedContainer,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Icon(
                 imageVector = DeadboltIcons.Shield,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = "100% Offline \u2022 Zero Network Permission$tierSuffix",
                 style = MaterialTheme.typography.labelMedium
@@ -165,7 +170,7 @@ fun ClipboardCountdownBanner(
         Surface(
             color = MaterialTheme.colorScheme.inverseSurface,
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             tonalElevation = 4.dp,
             shadowElevation = 4.dp,
             modifier = Modifier.fillMaxWidth()
@@ -219,6 +224,7 @@ fun SecretPasswordField(
     trailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var revealed by remember { mutableStateOf(false) }
+    var isFocused by remember { mutableStateOf(false) }
 
     if (wipeOnDispose) {
         DisposableEffect(state) {
@@ -226,36 +232,47 @@ fun SecretPasswordField(
         }
     }
 
-    val borderColor = if (isError) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.outline
+    val labelColor = when {
+        isError -> MaterialTheme.colorScheme.error
+        isFocused -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderStroke = when {
+        isError -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        isFocused -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelMedium,
+            color = labelColor
         )
         Spacer(Modifier.height(6.dp))
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, borderColor)
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = borderStroke
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.weight(1f)
+                ) {
                     if (state.text.isEmpty() && placeholder.isNotEmpty()) {
                         Text(
                             text = placeholder,
-                            style = DeadboltTypography.secretMonospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     BasicSecureTextField(
@@ -279,6 +296,7 @@ fun SecretPasswordField(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp)
+                            .onFocusChanged { isFocused = it.isFocused }
                     )
                 }
                 trailingActions?.invoke(this)
@@ -302,55 +320,69 @@ fun SecretPasswordField(
     }
 }
 
+/**
+ * Compact rounded password strength pill with optional expandable 1-line improvement tip.
+ */
 @Composable
-fun PasswordStrengthMeter(
+fun PasswordStrengthPill(
     report: PasswordStrengthReport?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    expandable: Boolean = true
 ) {
     if (report == null) return
     val secColors = DeadboltThemeTokens.securityColors
-    val (progress, color, label) = when (report.tier) {
-        StrengthTier.VERY_WEAK -> Triple(0.18f, MaterialTheme.colorScheme.error, "Very Weak")
-        StrengthTier.WEAK -> Triple(0.36f, MaterialTheme.colorScheme.error, "Weak")
-        StrengthTier.FAIR -> Triple(0.58f, secColors.onWarningContainer, "Fair")
-        StrengthTier.STRONG -> Triple(0.82f, secColors.onVerifiedContainer, "Strong")
-        StrengthTier.VERY_STRONG -> Triple(1.0f, secColors.onVerifiedContainer, "Very Strong")
+    val (bg, fg, label) = when (report.tier) {
+        StrengthTier.VERY_WEAK -> Triple(secColors.dangerContainer, secColors.onDangerContainer, "Very Weak")
+        StrengthTier.WEAK -> Triple(secColors.dangerContainer, secColors.onDangerContainer, "Weak")
+        StrengthTier.FAIR -> Triple(secColors.warningContainer, secColors.onWarningContainer, "Fair")
+        StrengthTier.STRONG -> Triple(secColors.verifiedContainer, secColors.onVerifiedContainer, "Strong")
+        StrengthTier.VERY_STRONG -> Triple(secColors.verifiedContainer, secColors.onVerifiedContainer, "Very Strong")
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    val topWarning = report.warnings.firstOrNull()
+    var expanded by remember(topWarning) { mutableStateOf(false) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+    ) {
+        Surface(
+            color = bg,
+            contentColor = fg,
+            shape = RoundedCornerShape(999.dp),
+            modifier = if (expandable && topWarning != null) {
+                Modifier.clickable { expanded = !expanded }
+            } else {
+                Modifier
+            }
         ) {
-            Text(
-                text = "Strength: $label",
-                style = MaterialTheme.typography.labelMedium,
-                color = color
-            )
-            Text(
-                text = "${report.estimatedEntropyBits.toInt()} bits est.",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "$label \u2022 ${report.estimatedEntropyBits.toInt()} bits",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                if (expandable && topWarning != null) {
+                    Icon(
+                        imageVector = if (expanded) DeadboltIcons.ExpandLess else DeadboltIcons.ChevronDown,
+                        contentDescription = if (expanded) "Hide tip" else "Show strength tip",
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = { progress },
-            color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-        )
-        val topWarning = report.warnings.firstOrNull()
-        if (topWarning != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = warningMessage(topWarning),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
+        if (expandable && topWarning != null) {
+            AnimatedVisibility(visible = expanded) {
+                Text(
+                    text = warningMessage(topWarning),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

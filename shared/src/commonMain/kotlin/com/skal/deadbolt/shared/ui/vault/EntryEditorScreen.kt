@@ -1,6 +1,6 @@
 package com.skal.deadbolt.shared.ui.vault
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,17 +21,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +49,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.memory.SecretChars
 import com.skal.deadbolt.core.generator.strength.PasswordStrengthEvaluator
@@ -54,13 +59,17 @@ import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.CustomFieldDraft
 import com.skal.deadbolt.shared.session.EntryDraft
-import com.skal.deadbolt.shared.ui.components.PasswordStrengthMeter
+import com.skal.deadbolt.shared.ui.components.DeadboltTextField
+import com.skal.deadbolt.shared.ui.components.EntryCategoryUiRules
+import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
+import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
-import com.skal.deadbolt.shared.ui.generator.InlineGeneratorDialog
+import com.skal.deadbolt.shared.ui.generator.InlineGeneratorSheet
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
+import com.skal.deadbolt.shared.ui.theme.deadboltPrimaryButtonColors
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -80,6 +89,7 @@ private class EditableCustomField(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryEditorScreen(
     container: DeadboltAppContainer,
@@ -106,6 +116,7 @@ fun EntryEditorScreen(
     var tagsText by remember(entryUuid) { mutableStateOf("") }
     var notes by remember(entryUuid) { mutableStateOf("") }
 
+    var showAdditionalDetails by remember(entryUuid) { mutableStateOf(false) }
     var nextFieldId by remember(entryUuid) { mutableIntStateOf(1) }
     val customFields = remember(entryUuid) { mutableStateListOf<EditableCustomField>() }
 
@@ -146,6 +157,11 @@ fun EntryEditorScreen(
                         }
                         customFields.add(editable)
                     }
+
+                    showAdditionalDetails = (bundle.otpUri != null && !bundle.otpUri.isDestroyed && bundle.otpUri.size > 0) ||
+                        meta.tags.isNotEmpty() ||
+                        (category != EntryCategory.SECURE_NOTE && meta.notes.isNotBlank()) ||
+                        meta.customFields.isNotEmpty()
                 }
             } finally {
                 bundle?.close()
@@ -179,16 +195,6 @@ fun EntryEditorScreen(
             otpState.wipeAndClear()
             customFields.forEach { it.wipeSecrets() }
         }
-    }
-
-    if (isLoading) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = modifier.fillMaxSize()
-        ) {
-            CircularProgressIndicator()
-        }
-        return
     }
 
     fun submitSave() {
@@ -272,265 +278,315 @@ fun EntryEditorScreen(
         }
     }
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-        // Editor Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onCancel, enabled = !isSaving) {
-                    Icon(DeadboltIcons.Close, contentDescription = "Cancel")
-                }
-                Text(
-                    text = if (isEditing) "Edit Entry" else "New Entry",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            }
-            Button(
-                onClick = ::submitSave,
-                enabled = !isSaving
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (isSaving) "Saving..." else "Save")
-            }
-        }
-
-        if (errorMessage != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-
-        // Category Selector
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-        ) {
-            EntryCategory.entries.forEach { cat ->
-                FilterChip(
-                    selected = category == cat,
-                    onClick = {
-                        container.autoLockController.onUserInteraction()
-                        category = cat
-                    },
-                    label = { Text(categoryDisplayLabel(cat)) }
-                )
-            }
-        }
-
-        // Core Credential Fields
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it
-                        errorMessage = null
-                    },
-                    label = { Text("Title *") },
-                    placeholder = { Text("e.g., GitHub, Primary Bank, SSH Key") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Username / Email") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                SecretPasswordField(
-                    state = passwordState,
-                    label = "Password",
-                    placeholder = "Enter or generate a strong password",
-                    enabled = !isSaving,
-                    imeAction = ImeAction.Next,
-                    wipeOnDispose = false,
-                    trailingActions = {
-                        IconButton(
-                            onClick = {
-                                container.autoLockController.onUserInteraction()
-                                showInlineGenerator = true
-                            },
-                            enabled = !isSaving
-                        ) {
-                            Icon(
-                                imageVector = DeadboltIcons.AutoAwesome,
-                                contentDescription = "Generate strong password",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onCancel, enabled = !isSaving) {
+                        Icon(DeadboltIcons.Close, contentDescription = "Cancel")
                     }
-                )
-
-                PasswordStrengthMeter(report = strengthReport)
-
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("Website / App URL") },
-                    placeholder = { Text("https://example.com") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                SecretPasswordField(
-                    state = otpState,
-                    label = "TOTP URI / Seed (Optional)",
-                    placeholder = "otpauth://totp/... or Base32 secret",
-                    enabled = !isSaving,
-                    imeAction = ImeAction.Next,
-                    wipeOnDispose = false
-                )
-
-                OutlinedTextField(
-                    value = tagsText,
-                    onValueChange = { tagsText = it },
-                    label = { Text("Tags (comma-separated)") },
-                    placeholder = { Text("work, finance, recovery") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Notes") },
-                    minLines = 3,
-                    maxLines = 8,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                },
+                title = {
+                    Text(
+                        text = if (isEditing) "Edit Entry" else "New Entry",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                },
+                actions = {
+                    Button(
+                        onClick = ::submitSave,
+                        enabled = !isSaving && !isLoading,
+                        colors = deadboltPrimaryButtonColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (isSaving) "Saving..." else "Save")
+                    }
+                }
+            )
+        },
+        modifier = modifier.fillMaxSize()
+    ) { innerPadding ->
+        if (isLoading) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().padding(innerPadding)
+            ) {
+                CircularProgressIndicator()
             }
+            return@Scaffold
         }
 
-        // Dynamic Custom Fields Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+        val categories = EntryCategoryUiRules.manualCreationCategories
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            if (errorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Custom Fields",
-                        style = MaterialTheme.typography.titleMedium
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(
-                            onClick = {
-                                customFields.add(
-                                    EditableCustomField(
-                                        id = nextFieldId++,
-                                        initialName = "",
-                                        initialProtected = false
-                                    )
-                                )
-                            },
-                            enabled = !isSaving
-                        ) {
-                            Text("+ Plain")
+                }
+            }
+
+            // Evenly Distributed Category Selector
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                categories.forEachIndexed { idx, cat ->
+                    SegmentedButton(
+                        selected = category == cat,
+                        onClick = {
+                            container.autoLockController.onUserInteraction()
+                            category = cat
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = categories.size),
+                        icon = {},
+                        enabled = !isSaving,
+                        label = {
+                            Text(
+                                text = categoryDisplayLabel(cat),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        TextButton(
-                            onClick = {
-                                customFields.add(
-                                    EditableCustomField(
-                                        id = nextFieldId++,
-                                        initialName = "",
-                                        initialProtected = true
-                                    )
-                                )
-                            },
-                            enabled = !isSaving
-                        ) {
-                            Text("+ Protected")
+                    )
+                }
+            }
+
+            // Category-Aware Primary Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    when (category) {
+                        EntryCategory.SECURE_NOTE -> {
+                            DeadboltTextField(
+                                value = title,
+                                onValueChange = {
+                                    title = it
+                                    errorMessage = null
+                                },
+                                label = "Title *",
+                                placeholder = "e.g., Wi-Fi Recovery, Passport Backup",
+                                enabled = !isSaving
+                            )
+                            DeadboltTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                label = "Secure Note",
+                                placeholder = "Write private encrypted notes",
+                                singleLine = false,
+                                minLines = 5,
+                                maxLines = 10,
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Default
+                            )
+                        }
+
+                        EntryCategory.CARD -> {
+                            DeadboltTextField(
+                                value = title,
+                                onValueChange = {
+                                    title = it
+                                    errorMessage = null
+                                },
+                                label = "Card Name *",
+                                placeholder = "e.g., Travel Visa, Corporate Debit",
+                                enabled = !isSaving
+                            )
+                            DeadboltTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = "Cardholder or Number",
+                                placeholder = "Name or card digits",
+                                enabled = !isSaving
+                            )
+                            SecretPasswordField(
+                                state = passwordState,
+                                label = "CVV / PIN",
+                                placeholder = "Enter PIN or security code",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Next,
+                                wipeOnDispose = false
+                            )
+                            DeadboltTextField(
+                                value = url,
+                                onValueChange = { url = it },
+                                label = "Issuer Website",
+                                placeholder = "https://bank.example.com",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Done
+                            )
+                        }
+
+                        EntryCategory.IDENTITY -> {
+                            DeadboltTextField(
+                                value = title,
+                                onValueChange = {
+                                    title = it
+                                    errorMessage = null
+                                },
+                                label = "Full Name / Label *",
+                                placeholder = "e.g., Personal Identity, Tax Profile",
+                                enabled = !isSaving
+                            )
+                            DeadboltTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = "Email or ID Number",
+                                placeholder = "Email, license, or ID reference",
+                                enabled = !isSaving
+                            )
+                            SecretPasswordField(
+                                state = passwordState,
+                                label = "Personal Code / PIN",
+                                placeholder = "Enter confidential code",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Next,
+                                wipeOnDispose = false
+                            )
+                            DeadboltTextField(
+                                value = url,
+                                onValueChange = { url = it },
+                                label = "Website",
+                                placeholder = "https://example.com",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Done
+                            )
+                        }
+
+                        EntryCategory.LOGIN, EntryCategory.PASSKEY -> {
+                            DeadboltTextField(
+                                value = title,
+                                onValueChange = {
+                                    title = it
+                                    errorMessage = null
+                                },
+                                label = "Title *",
+                                placeholder = "e.g., GitHub, Primary Bank",
+                                enabled = !isSaving
+                            )
+                            DeadboltTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = "Username or Email",
+                                placeholder = "name@example.com",
+                                enabled = !isSaving
+                            )
+                            SecretPasswordField(
+                                state = passwordState,
+                                label = "Password",
+                                placeholder = "Enter or generate password",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Next,
+                                wipeOnDispose = false,
+                                trailingActions = {
+                                    IconButton(
+                                        onClick = {
+                                            container.autoLockController.onUserInteraction()
+                                            showInlineGenerator = true
+                                        },
+                                        enabled = !isSaving
+                                    ) {
+                                        Icon(
+                                            imageVector = DeadboltIcons.AutoAwesome,
+                                            contentDescription = "Generate strong password",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            )
+                            PasswordStrengthPill(report = strengthReport)
+                            DeadboltTextField(
+                                value = url,
+                                onValueChange = { url = it },
+                                label = "Website or App",
+                                placeholder = "https://example.com",
+                                enabled = !isSaving,
+                                imeAction = ImeAction.Done
+                            )
                         }
                     }
                 }
+            }
 
-                if (customFields.isEmpty()) {
-                    Text(
-                        text = "Add PINs, recovery codes, security questions, or account numbers. Protected fields are memory-protected inside KDBX.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            // Collapsible Additional Details Section
+            ExpandableOptionRow(
+                title = "Additional Details",
+                subtitle = if (!showAdditionalDetails) "2FA, tags, notes, and custom fields" else null,
+                expanded = showAdditionalDetails,
+                onToggle = { showAdditionalDetails = !showAdditionalDetails },
+                enabled = !isSaving
+            )
 
-                customFields.forEachIndexed { idx, cf ->
-                    if (idx > 0) HorizontalDivider()
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTextField(
-                                value = cf.name,
-                                onValueChange = { cf.name = it },
-                                label = { Text("Field Name") },
-                                singleLine = true,
+            AnimatedVisibility(visible = showAdditionalDetails) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        SecretPasswordField(
+                            state = otpState,
+                            label = "Two-Factor Code (2FA)",
+                            placeholder = "Paste setup key or QR link",
+                            enabled = !isSaving,
+                            imeAction = ImeAction.Next,
+                            wipeOnDispose = false
+                        )
+
+                        DeadboltTextField(
+                            value = tagsText,
+                            onValueChange = { tagsText = it },
+                            label = "Tags",
+                            placeholder = "Banking, Work, Personal",
+                            enabled = !isSaving
+                        )
+
+                        if (category != EntryCategory.SECURE_NOTE) {
+                            DeadboltTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                label = "Notes",
+                                placeholder = "Optional encrypted notes",
+                                singleLine = false,
+                                minLines = 3,
+                                maxLines = 8,
                                 enabled = !isSaving,
-                                modifier = Modifier.weight(1f)
+                                imeAction = ImeAction.Default
                             )
-                            IconButton(
-                                onClick = {
-                                    cf.wipeSecrets()
-                                    customFields.removeAt(idx)
-                                },
-                                enabled = !isSaving
-                            ) {
-                                Icon(
-                                    imageVector = DeadboltIcons.Delete,
-                                    contentDescription = "Remove custom field",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -538,71 +594,133 @@ fun EntryEditorScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Protect value in memory (encrypted XML)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Custom Fields",
+                                style = MaterialTheme.typography.titleSmall
                             )
-                            Switch(
-                                checked = cf.isProtected,
-                                onCheckedChange = { checked ->
-                                    if (!checked && cf.isProtected) {
-                                        cf.wipeSecrets()
-                                    } else if (checked && !cf.isProtected) {
-                                        cf.plainValue = ""
-                                    }
-                                    cf.isProtected = checked
-                                },
-                                enabled = !isSaving
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        customFields.add(
+                                            EditableCustomField(
+                                                id = nextFieldId++,
+                                                initialName = "",
+                                                initialProtected = false
+                                            )
+                                        )
+                                    },
+                                    enabled = !isSaving
+                                ) {
+                                    Text("+ Text Field")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        customFields.add(
+                                            EditableCustomField(
+                                                id = nextFieldId++,
+                                                initialName = "",
+                                                initialProtected = true
+                                            )
+                                        )
+                                    },
+                                    enabled = !isSaving
+                                ) {
+                                    Text("+ Hidden Field")
+                                }
+                            }
+                        }
+
+                        if (customFields.isEmpty()) {
+                            Text(
+                                text = "Add PINs, recovery codes, or security questions.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        if (cf.isProtected) {
-                            SecretPasswordField(
-                                state = cf.secretState,
-                                label = "Protected Value",
-                                enabled = !isSaving,
-                                wipeOnDispose = false
-                            )
-                        } else {
-                            OutlinedTextField(
-                                value = cf.plainValue,
-                                onValueChange = { cf.plainValue = it },
-                                label = { Text("Value") },
-                                singleLine = true,
-                                enabled = !isSaving,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        customFields.forEachIndexed { idx, cf ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    DeadboltTextField(
+                                        value = cf.name,
+                                        onValueChange = { cf.name = it },
+                                        label = "Field Name",
+                                        placeholder = "e.g., Recovery PIN",
+                                        enabled = !isSaving,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            cf.wipeSecrets()
+                                            customFields.removeAt(idx)
+                                        },
+                                        enabled = !isSaving
+                                    ) {
+                                        Icon(
+                                            imageVector = DeadboltIcons.Delete,
+                                            contentDescription = "Remove custom field",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Hide value",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Switch(
+                                        checked = cf.isProtected,
+                                        onCheckedChange = { checked ->
+                                            if (!checked && cf.isProtected) {
+                                                cf.wipeSecrets()
+                                            } else if (checked && !cf.isProtected) {
+                                                cf.plainValue = ""
+                                            }
+                                            cf.isProtected = checked
+                                        },
+                                        enabled = !isSaving
+                                    )
+                                }
+
+                                if (cf.isProtected) {
+                                    SecretPasswordField(
+                                        state = cf.secretState,
+                                        label = "Hidden Value",
+                                        placeholder = "Enter secret value",
+                                        enabled = !isSaving,
+                                        wipeOnDispose = false
+                                    )
+                                } else {
+                                    DeadboltTextField(
+                                        value = cf.plainValue,
+                                        onValueChange = { cf.plainValue = it },
+                                        label = "Value",
+                                        placeholder = "Enter value",
+                                        enabled = !isSaving
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedButton(
-                onClick = onCancel,
-                enabled = !isSaving,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Cancel")
-            }
-            Button(
-                onClick = ::submitSave,
-                enabled = !isSaving,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(if (isEditing) "Save Changes" else "Create Entry")
-            }
+            Spacer(Modifier.height(24.dp))
         }
-
-        Spacer(Modifier.height(16.dp))
     }
 
     if (showInlineGenerator) {
-        InlineGeneratorDialog(
+        InlineGeneratorSheet(
             container = container,
             onDismiss = { showInlineGenerator = false },
             onUseSecret = { generated ->

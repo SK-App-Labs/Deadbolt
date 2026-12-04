@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -25,11 +26,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -46,7 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.envelope.SecretKey128
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
@@ -59,9 +62,10 @@ import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
-import com.skal.deadbolt.shared.ui.components.PasswordStrengthMeter
+import com.skal.deadbolt.shared.ui.components.DeadboltTextField
+import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
+import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
-import com.skal.deadbolt.shared.ui.components.ZeroNetworkBadge
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecret
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
@@ -69,6 +73,7 @@ import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
+import com.skal.deadbolt.shared.ui.theme.deadboltPrimaryButtonColors
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -228,62 +233,64 @@ fun CreateVaultScreen(
                 .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
             Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    modifier = Modifier.size(64.dp)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = DeadboltIcons.Shield,
                             contentDescription = null,
-                            modifier = Modifier.padding(12.dp).size(28.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = if (showingEmergencyKitStep) {
-                                "Save Your 128-bit Secret Key"
-                            } else {
-                                "Create Your Deadbolt Vault"
-                            },
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = "KDBX 4.1 \u2022 Argon2id \u2022 Zero Cloud",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
 
-                ZeroNetworkBadge()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (showingEmergencyKitStep) {
+                            "Save Your 128-bit Secret Key"
+                        } else {
+                            "Create Your Vault"
+                        },
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Offline vault \u2022 KDBX 4.1 \u2022 Zero cloud",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
                 if (!showingEmergencyKitStep) {
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.padding(20.dp)
+                            modifier = Modifier.padding(18.dp)
                         ) {
-                            OutlinedTextField(
+                            DeadboltTextField(
                                 value = vaultName,
                                 onValueChange = { vaultName = it },
-                                label = { Text("Vault Name") },
-                                singleLine = true,
-                                enabled = !isCreating,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "Vault Name",
+                                placeholder = "Personal Vault",
+                                enabled = !isCreating
                             )
 
                             SecretPasswordField(
@@ -295,7 +302,7 @@ fun CreateVaultScreen(
                                 wipeOnDispose = false
                             )
 
-                            PasswordStrengthMeter(report = strengthReport)
+                            PasswordStrengthPill(report = strengthReport)
 
                             val mismatch = confirmPasswordState.text.isNotEmpty() &&
                                 !masterPasswordState.contentEqualsSecret(confirmPasswordState)
@@ -303,6 +310,7 @@ fun CreateVaultScreen(
                             SecretPasswordField(
                                 state = confirmPasswordState,
                                 label = "Confirm Master Password",
+                                placeholder = "Re-enter master password",
                                 enabled = !isCreating,
                                 isError = mismatch,
                                 supportingText = if (mismatch) "Passwords do not match" else null,
@@ -311,7 +319,7 @@ fun CreateVaultScreen(
                                 wipeOnDispose = false
                             )
 
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = {
                                     container.secretGenerator
                                         .generatePassphrase(GeneratorPresets.MASTER_PASSWORD)
@@ -326,6 +334,7 @@ fun CreateVaultScreen(
                                         }
                                 },
                                 enabled = !isCreating,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
@@ -334,21 +343,21 @@ fun CreateVaultScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Generate 7-Word Diceware Master Password")
+                                Text("Generate 7-Word Diceware Passphrase")
                             }
                         }
                     }
 
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.padding(20.dp)
+                            modifier = Modifier.padding(18.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -358,13 +367,13 @@ fun CreateVaultScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Biometric Unlock",
-                                        style = MaterialTheme.typography.titleMedium
+                                        style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
                                         text = if (biometricsSupported) {
                                             "Bind derived vault key to hardware keystore"
                                         } else {
-                                            "Unavailable on this device ($biometricAvailability)"
+                                            "Unavailable on this device"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -377,18 +386,21 @@ fun CreateVaultScreen(
                                 )
                             }
 
-                            TextButton(
-                                onClick = { showAdvancedOptions = !showAdvancedOptions },
+                            ExpandableOptionRow(
+                                title = "Advanced Protection",
+                                subtitle = if (!showAdvancedOptions && (useSecretKey || selectedKeyFileBytes != null)) {
+                                    buildList {
+                                        if (useSecretKey) add("128-bit Secret Key")
+                                        if (selectedKeyFileName != null) add(selectedKeyFileName!!)
+                                    }.joinToString(" \u2022 ")
+                                } else {
+                                    "Optional 128-bit Secret Key or Key File"
+                                },
+                                leadingIcon = DeadboltIcons.Key,
+                                expanded = showAdvancedOptions,
+                                onToggle = { showAdvancedOptions = !showAdvancedOptions },
                                 enabled = !isCreating
-                            ) {
-                                Text(
-                                    if (showAdvancedOptions) {
-                                        "Hide Additional Key Factors"
-                                    } else {
-                                        "Add Optional Secret Key or Key File"
-                                    }
-                                )
-                            }
+                            )
 
                             AnimatedVisibility(visible = showAdvancedOptions) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -444,6 +456,7 @@ fun CreateVaultScreen(
                                                 }
                                             },
                                             enabled = !isCreating,
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(
@@ -480,7 +493,7 @@ fun CreateVaultScreen(
                         ) {
                             Text(
                                 text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(14.dp)
                             )
                         }
@@ -490,6 +503,8 @@ fun CreateVaultScreen(
                         onClick = ::proceedFromSetup,
                         enabled = !isCreating && masterPasswordState.text.isNotEmpty() &&
                             masterPasswordState.contentEqualsSecret(confirmPasswordState),
+                        colors = deadboltPrimaryButtonColors(),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) {
                         if (isCreating) {
@@ -508,7 +523,7 @@ fun CreateVaultScreen(
                         }
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     OutlinedButton(
                         onClick = {
@@ -526,6 +541,7 @@ fun CreateVaultScreen(
                             }
                         },
                         enabled = !isCreating,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Icon(
@@ -547,9 +563,9 @@ fun CreateVaultScreen(
 
                     if (currentFormattedKey != null && !currentFormattedKey.isDestroyed) {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, secColors.onWarningContainer.copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -570,7 +586,7 @@ fun CreateVaultScreen(
                                 Text(
                                     text = "The Emergency Kit PDF includes this Secret Key \u2014 it NEVER includes your Master Password.",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = secColors.onWarningContainer
+                                    color = secColors.warningAccent
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(
@@ -622,6 +638,7 @@ fun CreateVaultScreen(
                             }
                         },
                         enabled = !isCreating,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Icon(
@@ -637,7 +654,7 @@ fun CreateVaultScreen(
                         Surface(
                             color = secColors.verifiedContainer,
                             contentColor = secColors.onVerifiedContainer,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -673,7 +690,7 @@ fun CreateVaultScreen(
                         ) {
                             Text(
                                 text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(14.dp)
                             )
                         }
@@ -689,6 +706,7 @@ fun CreateVaultScreen(
                                 savedSecretKeyConfirmed = false
                             },
                             enabled = !isCreating,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f).height(50.dp)
                         ) {
                             Text("Back")
@@ -696,6 +714,8 @@ fun CreateVaultScreen(
                         Button(
                             onClick = ::submitCreateVault,
                             enabled = savedSecretKeyConfirmed && !isCreating,
+                            colors = deadboltPrimaryButtonColors(),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1.6f).height(50.dp)
                         ) {
                             if (isCreating) {

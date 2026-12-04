@@ -3,7 +3,6 @@ package com.skal.deadbolt.shared.ui.shell
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,23 +42,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.memory.SecretChars
+import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.clipboard.ClipboardState
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
+import com.skal.deadbolt.shared.session.PendingImportUiState
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.adaptive.WindowWidthClass
-import com.skal.deadbolt.shared.ui.backup.BackupActionDialog
-import com.skal.deadbolt.shared.ui.backup.PendingImportMergeHost
+import com.skal.deadbolt.shared.ui.backup.BackupActionBottomSheet
+import com.skal.deadbolt.shared.ui.backup.RemoteBackupUnlockSheet
+import com.skal.deadbolt.shared.ui.backup.VaultDiffMergeScreen
+import com.skal.deadbolt.shared.ui.backup.formatMergeSummaryMessage
 import com.skal.deadbolt.shared.ui.components.ClipboardCountdownBanner
+import com.skal.deadbolt.shared.ui.generator.GeneratorHistoryBottomSheet
 import com.skal.deadbolt.shared.ui.generator.GeneratorScreen
+import com.skal.deadbolt.shared.ui.settings.ChangeMasterPasswordScreen
 import com.skal.deadbolt.shared.ui.settings.SettingsScreen
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltMotion
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.vault.VaultHomeScreen
+import com.skal.deadbolt.shared.ui.vault.VaultRoute
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -77,12 +87,27 @@ fun AuthenticatedShell(
 ) {
     val scope = rememberCoroutineScope()
     var activeTab by rememberSaveable { mutableStateOf(AuthenticatedTab.VAULT) }
-    var showBackupDialog by remember { mutableStateOf(false) }
+    var vaultRoute by remember { mutableStateOf<VaultRoute>(VaultRoute.List) }
+    var showBackupSheet by remember { mutableStateOf(false) }
+    var showGeneratorHistorySheet by remember { mutableStateOf(false) }
+    var showChangeMasterPassword by remember { mutableStateOf(false) }
     var feedbackBannerMessage by remember { mutableStateOf<String?>(null) }
     var pendingGeneratedPassword by remember { mutableStateOf<SecretChars?>(null) }
 
     val useNavigationRail = widthClass != WindowWidthClass.COMPACT
     val secColors = DeadboltThemeTokens.securityColors
+
+    // Auto-reset vault sub-route if the currently selected entry disappears from the vault.
+    LaunchedEffect(unlockedState.vaultSnapshot.entries, vaultRoute) {
+        val targetUuid = when (val route = vaultRoute) {
+            is VaultRoute.Detail -> route.uuid
+            is VaultRoute.Editor -> route.uuid
+            VaultRoute.List -> null
+        }
+        if (targetUuid != null && unlockedState.vaultSnapshot.entries.none { it.uuid == targetUuid }) {
+            vaultRoute = VaultRoute.List
+        }
+    }
 
     // Auto-dismiss transient feedback banner after 4 seconds.
     LaunchedEffect(feedbackBannerMessage) {
@@ -104,201 +129,337 @@ fun AuthenticatedShell(
         feedbackBannerMessage = msg
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = unlockedState.vaultSnapshot.databaseName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    val unbacked = unlockedState.backupState.changesSinceLastExport
-                    Surface(
-                        color = if (unbacked > 0) secColors.warningContainer else secColors.verifiedContainer,
-                        contentColor = if (unbacked > 0) secColors.onWarningContainer else secColors.onVerifiedContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .clickable {
-                                container.autoLockController.onUserInteraction()
-                                showBackupDialog = true
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (unbacked > 0) DeadboltIcons.Warning else DeadboltIcons.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = if (unbacked > 0) "$unbacked unsaved" else "Backed up",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
+    val pendingImport = unlockedState.pendingImport
+    val isMergeReviewRoute = pendingImport is PendingImportUiState.ReadyToMerge
+    val isCompactVaultSubScreen =
+        widthClass != WindowWidthClass.EXPANDED &&
+            activeTab == AuthenticatedTab.VAULT &&
+            vaultRoute !is VaultRoute.List
+    val showShellChrome = !showChangeMasterPassword && !isMergeReviewRoute && !isCompactVaultSubScreen
 
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                container.sessionManager.lockNow()
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = DeadboltIcons.Lock,
-                            contentDescription = "Lock Vault"
-                        )
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            if (!useNavigationRail) {
-                NavigationBar {
-                    AuthenticatedTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = activeTab == tab,
-                            onClick = {
-                                container.autoLockController.onUserInteraction()
-                                activeTab = tab
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
-                        )
-                    }
-                }
-            }
-        },
-        modifier = modifier.fillMaxSize()
-    ) { innerPadding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (useNavigationRail) {
-                NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                    Spacer(Modifier.height(8.dp))
-                    AuthenticatedTab.entries.forEach { tab ->
-                        NavigationRailItem(
-                            selected = activeTab == tab,
-                            onClick = {
-                                container.autoLockController.onUserInteraction()
-                                activeTab = tab
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
-                        )
-                    }
-                }
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            pendingImport is PendingImportUiState.ReadyToMerge -> {
+                VaultDiffMergeScreen(
+                    container = container,
+                    state = pendingImport,
+                    onCancel = {
+                        scope.launch { container.sessionManager.cancelPendingImport() }
+                    },
+                    onMerged = { summary ->
+                        showMessage(formatMergeSummaryMessage(summary))
+                    },
+                    onShowMessage = ::showMessage
+                )
             }
 
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (activeTab) {
-                        AuthenticatedTab.VAULT -> VaultHomeScreen(
-                            container = container,
-                            unlockedState = unlockedState,
-                            widthClass = widthClass,
-                            pendingGeneratedPassword = pendingGeneratedPassword,
-                            onConsumePendingGeneratedPassword = {
-                                pendingGeneratedPassword?.close()
-                                pendingGeneratedPassword = null
+            showChangeMasterPassword -> {
+                val biometricReady = remember(unlockedState.hardwareTier) {
+                    container.sessionManager.checkBiometricAvailability() == BiometricAvailability.READY
+                }
+                ChangeMasterPasswordScreen(
+                    container = container,
+                    biometricReady = biometricReady,
+                    biometricsCurrentlyEnabled = unlockedState.hardwareTier != null,
+                    onCancel = { showChangeMasterPassword = false },
+                    onSuccess = { changeRes ->
+                        showChangeMasterPassword = false
+                        val bioNote = changeRes.biometricWarning?.let { " $it" }.orEmpty()
+                        showMessage("Master password updated.$bioNote Export a fresh backup & Emergency Kit.")
+                    }
+                )
+            }
+
+            isCompactVaultSubScreen -> {
+                VaultHomeScreen(
+                    container = container,
+                    unlockedState = unlockedState,
+                    widthClass = widthClass,
+                    vaultRoute = vaultRoute,
+                    onNavigate = { vaultRoute = it },
+                    pendingGeneratedPassword = pendingGeneratedPassword,
+                    onConsumePendingGeneratedPassword = {
+                        pendingGeneratedPassword?.close()
+                        pendingGeneratedPassword = null
+                    },
+                    onStartImportBackup = {
+                        scope.launch {
+                            container.sessionManager.pickBackupForImportViaSaf()
+                                .onFailure { err -> showMessage(err.message ?: "Import cancelled.") }
+                        }
+                    },
+                    onShowMessage = ::showMessage
+                )
+            }
+
+            else -> {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = when (activeTab) {
+                                        AuthenticatedTab.VAULT -> unlockedState.vaultSnapshot.databaseName
+                                        AuthenticatedTab.GENERATOR -> "Generator"
+                                        AuthenticatedTab.SETTINGS -> "Settings"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
-                            onOpenBackupDialog = { showBackupDialog = true },
-                            onStartImportBackup = {
-                                scope.launch {
-                                    container.sessionManager.pickBackupForImportViaSaf()
-                                        .onFailure { err -> showMessage(err.message ?: "Import cancelled.") }
+                            actions = {
+                                when (activeTab) {
+                                    AuthenticatedTab.VAULT -> {
+                                        val unbacked = unlockedState.backupState.changesSinceLastExport
+                                        IconButton(
+                                            onClick = {
+                                                container.autoLockController.onUserInteraction()
+                                                showBackupSheet = true
+                                            }
+                                        ) {
+                                            if (unbacked > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(
+                                                            containerColor = secColors.warningAccent,
+                                                            contentColor = Color.Black
+                                                        ) {
+                                                            Text(if (unbacked > 99) "99+" else "$unbacked")
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = DeadboltIcons.Backup,
+                                                        contentDescription = "Backup Vault"
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = DeadboltIcons.Backup,
+                                                    contentDescription = "Backup Vault"
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    AuthenticatedTab.GENERATOR -> {
+                                        val historyCount = unlockedState.generatorHistory.size
+                                        IconButton(
+                                            onClick = {
+                                                container.autoLockController.onUserInteraction()
+                                                showGeneratorHistorySheet = true
+                                            }
+                                        ) {
+                                            if (historyCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge {
+                                                            Text(if (historyCount > 99) "99+" else "$historyCount")
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = DeadboltIcons.History,
+                                                        contentDescription = "Generator History"
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = DeadboltIcons.History,
+                                                    contentDescription = "Generator History"
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    AuthenticatedTab.SETTINGS -> Unit
                                 }
-                            },
-                            onShowMessage = ::showMessage
-                        )
 
-                        AuthenticatedTab.GENERATOR -> GeneratorScreen(
-                            container = container,
-                            unlockedState = unlockedState,
-                            onCopyAndSaveAsNewEntry = { secretCopy ->
-                                pendingGeneratedPassword?.close()
-                                pendingGeneratedPassword = secretCopy
-                                activeTab = AuthenticatedTab.VAULT
-                            },
-                            onShowMessage = ::showMessage
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            container.sessionManager.lockNow()
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = DeadboltIcons.Lock,
+                                        contentDescription = "Lock Vault"
+                                    )
+                                }
+                            }
                         )
-
-                        AuthenticatedTab.SETTINGS -> SettingsScreen(
-                            container = container,
-                            unlockedState = unlockedState,
-                            onShowMessage = ::showMessage
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = feedbackBannerMessage != null,
-                    enter = fadeIn(DeadboltMotion.standardSpec()),
-                    exit = fadeOut(DeadboltMotion.standardSpec()),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    },
+                    bottomBar = {
+                        if (!useNavigationRail) {
+                            NavigationBar {
+                                AuthenticatedTab.entries.forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = activeTab == tab,
+                                        onClick = {
+                                            container.autoLockController.onUserInteraction()
+                                            activeTab = tab
+                                        },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = feedbackBannerMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { feedbackBannerMessage = null },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = DeadboltIcons.Close,
-                                    contentDescription = "Dismiss",
-                                    modifier = Modifier.size(16.dp)
+                        if (useNavigationRail) {
+                            NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                                Spacer(Modifier.height(8.dp))
+                                AuthenticatedTab.entries.forEach { tab ->
+                                    NavigationRailItem(
+                                        selected = activeTab == tab,
+                                        onClick = {
+                                            container.autoLockController.onUserInteraction()
+                                            activeTab = tab
+                                        },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            when (activeTab) {
+                                AuthenticatedTab.VAULT -> VaultHomeScreen(
+                                    container = container,
+                                    unlockedState = unlockedState,
+                                    widthClass = widthClass,
+                                    vaultRoute = vaultRoute,
+                                    onNavigate = { vaultRoute = it },
+                                    pendingGeneratedPassword = pendingGeneratedPassword,
+                                    onConsumePendingGeneratedPassword = {
+                                        pendingGeneratedPassword?.close()
+                                        pendingGeneratedPassword = null
+                                    },
+                                    onStartImportBackup = {
+                                        scope.launch {
+                                            container.sessionManager.pickBackupForImportViaSaf()
+                                                .onFailure { err -> showMessage(err.message ?: "Import cancelled.") }
+                                        }
+                                    },
+                                    onShowMessage = ::showMessage
+                                )
+
+                                AuthenticatedTab.GENERATOR -> GeneratorScreen(
+                                    container = container,
+                                    onCopyAndSaveAsNewEntry = { secretCopy ->
+                                        pendingGeneratedPassword?.close()
+                                        pendingGeneratedPassword = secretCopy
+                                        vaultRoute = VaultRoute.Editor(uuid = null)
+                                        activeTab = AuthenticatedTab.VAULT
+                                    },
+                                    onShowMessage = ::showMessage
+                                )
+
+                                AuthenticatedTab.SETTINGS -> SettingsScreen(
+                                    container = container,
+                                    unlockedState = unlockedState,
+                                    onOpenChangeMasterPassword = { showChangeMasterPassword = true },
+                                    onShowMessage = ::showMessage
                                 )
                             }
                         }
                     }
                 }
-
-                ClipboardCountdownBanner(
-                    clipboardState = clipboardState,
-                    onClearNow = { container.secureClipboard.clearNow() },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
             }
+        }
+
+        // Global Bottom Overlay: Feedback Toast + Clipboard Countdown Banner across all routes
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (showShellChrome && !useNavigationRail) 88.dp else 12.dp
+                )
+        ) {
+            AnimatedVisibility(
+                visible = feedbackBannerMessage != null,
+                enter = fadeIn(DeadboltMotion.standardSpec()),
+                exit = fadeOut(DeadboltMotion.standardSpec())
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = feedbackBannerMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { feedbackBannerMessage = null },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = DeadboltIcons.Close,
+                                contentDescription = "Dismiss",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            ClipboardCountdownBanner(
+                clipboardState = clipboardState,
+                onClearNow = { container.secureClipboard.clearNow() }
+            )
         }
     }
 
-    if (showBackupDialog) {
-        BackupActionDialog(
+    if (showBackupSheet) {
+        BackupActionBottomSheet(
             container = container,
             unlockedState = unlockedState,
-            onDismiss = { showBackupDialog = false },
+            onDismiss = { showBackupSheet = false },
             onShowMessage = ::showMessage
         )
     }
 
-    PendingImportMergeHost(
-        container = container,
-        pendingImport = unlockedState.pendingImport,
-        onShowMessage = ::showMessage
-    )
+    if (showGeneratorHistorySheet) {
+        GeneratorHistoryBottomSheet(
+            container = container,
+            historyItems = unlockedState.generatorHistory,
+            onDismiss = { showGeneratorHistorySheet = false },
+            onShowMessage = ::showMessage
+        )
+    }
+
+    if (pendingImport is PendingImportUiState.AwaitingCredentials) {
+        RemoteBackupUnlockSheet(
+            container = container,
+            state = pendingImport,
+            onCancel = {
+                scope.launch { container.sessionManager.cancelPendingImport() }
+            }
+        )
+    }
 }

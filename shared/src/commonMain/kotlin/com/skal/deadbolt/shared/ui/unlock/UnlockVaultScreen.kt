@@ -16,14 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,22 +39,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.envelope.SecretKey128
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
 import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
-import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.UnlockOutcome
 import com.skal.deadbolt.shared.session.VaultSessionState
+import com.skal.deadbolt.shared.ui.components.DisplayFormatting
+import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
-import com.skal.deadbolt.shared.ui.components.ZeroNetworkBadge
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
+import com.skal.deadbolt.shared.ui.theme.deadboltPrimaryButtonColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -167,6 +169,9 @@ fun UnlockVaultScreen(
         }
     }
 
+    val biometricReady = lockedState.hasBiometricBlob &&
+        lockedState.biometricAvailability == BiometricAvailability.READY
+
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(
             contentAlignment = Alignment.Center,
@@ -176,70 +181,69 @@ fun UnlockVaultScreen(
                 .safeDrawingPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .padding(horizontal = 24.dp, vertical = 28.dp)
         ) {
             Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    modifier = Modifier.size(64.dp)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = DeadboltIcons.Lock,
                             contentDescription = null,
-                            modifier = Modifier.padding(12.dp).size(28.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Deadbolt Locked",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = when (lockedState.lastLockReason) {
-                                LockReason.BACKGROUNDED -> "Locked when moved to background"
-                                LockReason.SCREEN_OFF -> "Locked when screen turned off"
-                                LockReason.IDLE_TIMEOUT -> "Locked due to inactivity"
-                                LockReason.BIOMETRIC_INVALIDATED -> "Biometric key invalidated"
-                                LockReason.USER_MANUAL, null -> "Encrypted vault ready to unlock"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
 
-                ZeroNetworkBadge()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = lockedState.vaultName ?: "Deadbolt",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = DisplayFormatting.formatOfflineCaption(lockedState.hardwareTier),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
                 if (lockedState.biometricInvalidatedNotice) {
                     val secColors = DeadboltThemeTokens.securityColors
                     Surface(
                         color = secColors.warningContainer,
                         contentColor = secColors.onWarningContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "Device biometrics changed, so hardware biometric unlock was reset for your security. Unlock with your Master Password.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(14.dp)
                         )
                     }
                 }
 
-                if (lockedState.hasBiometricBlob &&
-                    lockedState.biometricAvailability == BiometricAvailability.READY
-                ) {
-                    FilledTonalButton(
+                if (biometricReady) {
+                    Spacer(Modifier.height(4.dp))
+                    Button(
                         onClick = ::submitBiometricUnlock,
                         enabled = !isUnlocking,
+                        colors = deadboltPrimaryButtonColors(),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) {
                         Icon(
@@ -250,135 +254,156 @@ fun UnlockVaultScreen(
                         Spacer(Modifier.width(10.dp))
                         Text("Unlock with Biometrics")
                     }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            text = "or use master password",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(4.dp))
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    shape = RoundedCornerShape(16.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(20.dp)
-                    ) {
-                        SecretPasswordField(
-                            state = masterPasswordState,
-                            label = "Master Password",
-                            enabled = !isUnlocking,
-                            imeAction = ImeAction.Done,
-                            onKeyboardSubmit = ::submitCredentialsUnlock,
-                            wipeOnDispose = false
-                        )
+                    SecretPasswordField(
+                        state = masterPasswordState,
+                        label = "Master Password",
+                        placeholder = "Enter master password",
+                        enabled = !isUnlocking,
+                        imeAction = ImeAction.Done,
+                        onKeyboardSubmit = ::submitCredentialsUnlock,
+                        wipeOnDispose = false
+                    )
 
-                        TextButton(
-                            onClick = { showAdvancedFactors = !showAdvancedFactors },
-                            enabled = !isUnlocking
-                        ) {
-                            Text(
-                                if (showAdvancedFactors) {
-                                    "Hide Secret Key & Key File"
-                                } else {
-                                    "Use Secret Key or Key File"
-                                }
+                    ExpandableOptionRow(
+                        title = "Secret Key or Key File",
+                        subtitle = if (!showAdvancedFactors && (secretKeyState.text.isNotEmpty() || selectedKeyFileBytes != null)) {
+                            buildList {
+                                if (secretKeyState.text.isNotEmpty()) add("Secret Key entered")
+                                if (selectedKeyFileName != null) add(selectedKeyFileName!!)
+                            }.joinToString(" \u2022 ")
+                        } else {
+                            null
+                        },
+                        leadingIcon = DeadboltIcons.Key,
+                        expanded = showAdvancedFactors,
+                        onToggle = { showAdvancedFactors = !showAdvancedFactors },
+                        enabled = !isUnlocking
+                    )
+
+                    AnimatedVisibility(visible = showAdvancedFactors) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SecretPasswordField(
+                                state = secretKeyState,
+                                label = "128-bit Secret Key (Optional)",
+                                placeholder = "DB1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
+                                enabled = !isUnlocking,
+                                imeAction = ImeAction.Done,
+                                onKeyboardSubmit = ::submitCredentialsUnlock,
+                                wipeOnDispose = false
                             )
-                        }
 
-                        AnimatedVisibility(visible = showAdvancedFactors) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SecretPasswordField(
-                                    state = secretKeyState,
-                                    label = "128-bit Secret Key (Optional)",
-                                    placeholder = "DB1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
-                                    enabled = !isUnlocking,
-                                    imeAction = ImeAction.Done,
-                                    onKeyboardSubmit = ::submitCredentialsUnlock,
-                                    wipeOnDispose = false
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                when (val res = container.sessionManager.pickKeyFileViaSaf()) {
-                                                    is KeyFileImportResult.Success -> {
-                                                        selectedKeyFileBytes?.close()
-                                                        selectedKeyFileBytes = res.keyFileBytes
-                                                        selectedKeyFileName = res.displayName
-                                                        errorMessage = null
-                                                    }
-                                                    is KeyFileImportResult.FileTooLarge -> {
-                                                        errorMessage = "Key file exceeds ${res.maxBytes / 1024} KiB limit."
-                                                    }
-                                                    is KeyFileImportResult.Error -> {
-                                                        errorMessage = res.message
-                                                    }
-                                                    KeyFileImportResult.Cancelled -> Unit
-                                                }
-                                            }
-                                        },
-                                        enabled = !isUnlocking,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            selectedKeyFileName?.let { "Key File: $it" }
-                                                ?: "Select Key File"
-                                        )
-                                    }
-
-                                    if (selectedKeyFileBytes != null) {
-                                        TextButton(
-                                            onClick = {
-                                                selectedKeyFileBytes?.close()
-                                                selectedKeyFileBytes = null
-                                                selectedKeyFileName = null
-                                            },
-                                            enabled = !isUnlocking
-                                        ) {
-                                            Text("Clear")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (errorMessage != null) {
-                            val secColors = DeadboltThemeTokens.securityColors
-                            Surface(
-                                color = secColors.dangerContainer,
-                                contentColor = secColors.onDangerContainer,
-                                shape = RoundedCornerShape(10.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp)
-                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            when (val res = container.sessionManager.pickKeyFileViaSaf()) {
+                                                is KeyFileImportResult.Success -> {
+                                                    selectedKeyFileBytes?.close()
+                                                    selectedKeyFileBytes = res.keyFileBytes
+                                                    selectedKeyFileName = res.displayName
+                                                    errorMessage = null
+                                                }
+                                                is KeyFileImportResult.FileTooLarge -> {
+                                                    errorMessage = "Key file exceeds ${res.maxBytes / 1024} KiB limit."
+                                                }
+                                                is KeyFileImportResult.Error -> {
+                                                    errorMessage = res.message
+                                                }
+                                                KeyFileImportResult.Cancelled -> Unit
+                                            }
+                                        }
+                                    },
+                                    enabled = !isUnlocking,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        selectedKeyFileName?.let { "Key File: $it" }
+                                            ?: "Select Key File"
+                                    )
+                                }
+
+                                if (selectedKeyFileBytes != null) {
+                                    TextButton(
+                                        onClick = {
+                                            selectedKeyFileBytes?.close()
+                                            selectedKeyFileBytes = null
+                                            selectedKeyFileName = null
+                                        },
+                                        enabled = !isUnlocking
+                                    ) {
+                                        Text("Clear")
+                                    }
+                                }
                             }
                         }
+                    }
 
-                        Button(
-                            onClick = ::submitCredentialsUnlock,
-                            enabled = !isUnlocking,
-                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                    if (errorMessage != null) {
+                        val secColors = DeadboltThemeTokens.securityColors
+                        Surface(
+                            color = secColors.dangerContainer,
+                            contentColor = secColors.onDangerContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (isUnlocking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Decrypting Vault...")
-                            } else {
-                                Text("Unlock Vault")
-                            }
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = ::submitCredentialsUnlock,
+                        enabled = !isUnlocking,
+                        colors = deadboltPrimaryButtonColors(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
+                    ) {
+                        if (isUnlocking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Decrypting Vault...")
+                        } else {
+                            Text("Unlock Vault")
                         }
                     }
                 }

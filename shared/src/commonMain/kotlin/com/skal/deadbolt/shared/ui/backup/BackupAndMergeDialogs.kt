@@ -1,11 +1,15 @@
 package com.skal.deadbolt.shared.ui.backup
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -14,16 +18,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skal.deadbolt.core.crypto.envelope.SecretKey128
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
@@ -51,20 +62,23 @@ import com.skal.deadbolt.shared.session.MergeSummary
 import com.skal.deadbolt.shared.session.PendingImportUiState
 import com.skal.deadbolt.shared.session.VaultDiffSummary
 import com.skal.deadbolt.shared.session.VaultSessionState
+import com.skal.deadbolt.shared.ui.components.DisplayFormatting
+import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
-import com.skal.deadbolt.shared.ui.components.SecureDialog
-import com.skal.deadbolt.shared.ui.components.TimestampFormatter
+import com.skal.deadbolt.shared.ui.components.SecureModalBottomSheet
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
+import com.skal.deadbolt.shared.ui.components.formatLocalBackupTimestamp
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
+import com.skal.deadbolt.shared.ui.theme.deadboltPrimaryButtonColors
 import kotlinx.coroutines.launch
 
 /**
- * Quick Backup & Sync Action sheet launched from the top-bar Backup Status Pill or reminder banner.
+ * Quick Backup & Merge bottom sheet launched from the top-bar Backup icon.
  */
 @Composable
-fun BackupActionDialog(
+fun BackupActionBottomSheet(
     container: DeadboltAppContainer,
     unlockedState: VaultSessionState.Unlocked,
     onDismiss: () -> Unit,
@@ -74,143 +88,107 @@ fun BackupActionDialog(
     var isBusy by remember { mutableStateOf(false) }
     val backup = unlockedState.backupState
 
-    SecureDialog(onDismissRequest = { if (!isBusy) onDismiss() }) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth()
+    SecureModalBottomSheet(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        dismissOnBackPress = !isBusy
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(20.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Encrypted Backup & Merge",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    IconButton(onClick = onDismiss, enabled = !isBusy) {
-                        Icon(DeadboltIcons.Close, contentDescription = "Close")
-                    }
-                }
-
                 Text(
-                    text = if (backup.changesSinceLastExport > 0) {
-                        "${backup.changesSinceLastExport} change(s) have not yet been exported to an external .kdbx backup."
-                    } else {
-                        "Your local vault matches your latest exported encrypted backup."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Encrypted Backup",
+                    style = MaterialTheme.typography.titleLarge
                 )
-
-                val lastFileName = backup.lastExportFileName
-                val lastExportEpoch = backup.lastExportEpochSeconds
-                if (lastFileName != null && lastExportEpoch != null) {
-                    Text(
-                        text = "Last export: $lastFileName (${TimestampFormatter.formatDateTimeUtc(lastExportEpoch)})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (isBusy) return@Button
-                        isBusy = true
-                        scope.launch {
-                            val res = container.sessionManager.exportBackupViaSaf()
-                            isBusy = false
-                            when (res) {
-                                is DocumentExportResult.Success -> {
-                                    onShowMessage("Exported encrypted backup: ${res.displayName}")
-                                    onDismiss()
-                                }
-                                DocumentExportResult.Cancelled -> onShowMessage("Backup export cancelled.")
-                                is DocumentExportResult.Error -> onShowMessage(res.message)
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(DeadboltIcons.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Export Encrypted Backup (.kdbx)")
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        if (isBusy) return@OutlinedButton
-                        isBusy = true
-                        scope.launch {
-                            val res = container.sessionManager.pickBackupForImportViaSaf()
-                            isBusy = false
-                            res.onSuccess {
-                                onDismiss()
-                            }.onFailure { err ->
-                                onShowMessage(err.message ?: "Import cancelled.")
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(DeadboltIcons.Merge, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Import & Merge Backup (.kdbx)")
+                IconButton(onClick = onDismiss, enabled = !isBusy) {
+                    Icon(DeadboltIcons.Close, contentDescription = "Close")
                 }
             }
+
+            Text(
+                text = if (backup.changesSinceLastExport > 0) {
+                    "${DisplayFormatting.formatChanges(backup.changesSinceLastExport)} not yet exported to an external .kdbx backup."
+                } else {
+                    "Your local vault matches your latest exported encrypted backup."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val lastFileName = backup.lastExportFileName
+            val lastExportEpoch = backup.lastExportEpochSeconds
+            if (lastFileName != null && lastExportEpoch != null) {
+                Text(
+                    text = "Last export: $lastFileName (${formatLocalBackupTimestamp(lastExportEpoch)})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Button(
+                onClick = {
+                    if (isBusy) return@Button
+                    isBusy = true
+                    scope.launch {
+                        val res = container.sessionManager.exportBackupViaSaf()
+                        isBusy = false
+                        when (res) {
+                            is DocumentExportResult.Success -> {
+                                onShowMessage("Exported encrypted backup: ${res.displayName}")
+                                onDismiss()
+                            }
+                            DocumentExportResult.Cancelled -> onShowMessage("Backup export cancelled.")
+                            is DocumentExportResult.Error -> onShowMessage(res.message)
+                        }
+                    }
+                },
+                enabled = !isBusy,
+                colors = deadboltPrimaryButtonColors(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(DeadboltIcons.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Export Encrypted Backup (.kdbx)")
+            }
+
+            FilledTonalButton(
+                onClick = {
+                    if (isBusy) return@FilledTonalButton
+                    isBusy = true
+                    scope.launch {
+                        val res = container.sessionManager.pickBackupForImportViaSaf()
+                        isBusy = false
+                        res.onSuccess {
+                            onDismiss()
+                        }.onFailure { err ->
+                            onShowMessage(err.message ?: "Import cancelled.")
+                        }
+                    }
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(DeadboltIcons.Merge, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Import & Merge Backup (.kdbx)")
+            }
+
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
-/**
- * Host composable that automatically renders the two-step SAF Import & Merge workflow
- * (`RemoteBackupUnlockDialog` -> `VaultDiffMergeDialog`) whenever `unlockedState.pendingImport != null`.
- */
 @Composable
-fun PendingImportMergeHost(
-    container: DeadboltAppContainer,
-    pendingImport: PendingImportUiState?,
-    onShowMessage: (String) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-
-    when (pendingImport) {
-        null -> Unit
-        is PendingImportUiState.AwaitingCredentials -> {
-            RemoteBackupUnlockDialog(
-                container = container,
-                state = pendingImport,
-                onCancel = {
-                    scope.launch { container.sessionManager.cancelPendingImport() }
-                }
-            )
-        }
-        is PendingImportUiState.ReadyToMerge -> {
-            VaultDiffMergeDialog(
-                container = container,
-                state = pendingImport,
-                onCancel = {
-                    scope.launch { container.sessionManager.cancelPendingImport() }
-                },
-                onMerged = { summary ->
-                    onShowMessage(formatMergeSummaryMessage(summary))
-                },
-                onShowMessage = onShowMessage
-            )
-        }
-    }
-}
-
-@Composable
-private fun RemoteBackupUnlockDialog(
+fun RemoteBackupUnlockSheet(
     container: DeadboltAppContainer,
     state: PendingImportUiState.AwaitingCredentials,
     onCancel: () -> Unit
@@ -298,91 +276,103 @@ private fun RemoteBackupUnlockDialog(
         }
     }
 
-    SecureDialog(
+    SecureModalBottomSheet(
         onDismissRequest = { if (!isDecrypting) onCancel() },
-        dismissOnBackPress = !isDecrypting,
-        dismissOnClickOutside = !isDecrypting
+        dismissOnBackPress = !isDecrypting
     ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Unlock Backup to Compare",
+                    text = "Unlock Backup",
                     style = MaterialTheme.typography.titleLarge
                 )
-                Text(
-                    text = "File: ${state.displayName} (${state.sizeBytes / 1024} KiB). Enter the credentials protecting this backup to preview entry-level differences before merging.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                SecretPasswordField(
-                    state = passwordState,
-                    label = "Backup Master Password",
-                    enabled = !isDecrypting,
-                    imeAction = ImeAction.Done,
-                    onKeyboardSubmit = ::submitDecrypt,
-                    wipeOnDispose = false
-                )
-
-                TextButton(
-                    onClick = { showAdvancedFactors = !showAdvancedFactors },
-                    enabled = !isDecrypting
-                ) {
-                    Text(if (showAdvancedFactors) "Hide Secret Key / Key File" else "Use Secret Key or Key File")
+                IconButton(onClick = onCancel, enabled = !isDecrypting) {
+                    Icon(DeadboltIcons.Close, contentDescription = "Close")
                 }
+            }
 
-                val hasHiddenFactors = !showAdvancedFactors &&
-                    (secretKeyState.text.isNotEmpty() || keyFileBytes != null)
-                if (hasHiddenFactors) {
-                    val activeSummary = buildList {
-                        if (secretKeyState.text.isNotEmpty()) add("128-bit Secret Key")
-                        if (keyFileBytes != null) add("Key File (${keyFileName ?: "selected"})")
-                    }.joinToString(" + ")
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+            Text(
+                text = "${state.displayName} (${state.sizeBytes / 1024} KiB). Enter the backup credentials to preview entry differences before merging.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            SecretPasswordField(
+                state = passwordState,
+                label = "Backup Master Password",
+                placeholder = "Enter backup master password",
+                enabled = !isDecrypting,
+                imeAction = ImeAction.Done,
+                onKeyboardSubmit = ::submitDecrypt,
+                wipeOnDispose = false
+            )
+
+            ExpandableOptionRow(
+                title = "Secret Key or Key File",
+                subtitle = if (!showAdvancedFactors) {
+                    "Optional second-factor credentials"
+                } else {
+                    null
+                },
+                expanded = showAdvancedFactors,
+                onToggle = { showAdvancedFactors = !showAdvancedFactors },
+                enabled = !isDecrypting
+            )
+
+            val hasHiddenFactors = !showAdvancedFactors &&
+                (secretKeyState.text.isNotEmpty() || keyFileBytes != null)
+            if (hasHiddenFactors) {
+                val activeSummary = buildList {
+                    if (secretKeyState.text.isNotEmpty()) add("128-bit Secret Key")
+                    if (keyFileBytes != null) add("Key File (${keyFileName ?: "selected"})")
+                }.joinToString(" + ")
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        Text(
+                            text = "Active: $activeSummary",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                secretKeyState.wipeAndClear()
+                                keyFileBytes?.close()
+                                keyFileBytes = null
+                                keyFileName = null
+                            },
+                            enabled = !isDecrypting
                         ) {
-                            Text(
-                                text = "Active: $activeSummary",
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    secretKeyState.wipeAndClear()
-                                    keyFileBytes?.close()
-                                    keyFileBytes = null
-                                    keyFileName = null
-                                },
-                                enabled = !isDecrypting
-                            ) {
-                                Text("Clear")
-                            }
+                            Text("Clear")
                         }
                     }
                 }
+            }
 
-                if (showAdvancedFactors) {
+            AnimatedVisibility(visible = showAdvancedFactors) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecretPasswordField(
                         state = secretKeyState,
-                        label = "Secret Key (Optional, DB1-...)",
+                        label = "Secret Key (Optional)",
+                        placeholder = "DB1-...",
                         enabled = !isDecrypting,
                         wipeOnDispose = false
                     )
@@ -407,9 +397,14 @@ private fun RemoteBackupUnlockDialog(
                                 }
                             },
                             enabled = !isDecrypting,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(keyFileName ?: "Select Key File")
+                            Text(
+                                text = keyFileName ?: "Select Key File",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (keyFileBytes != null) {
                             TextButton(
@@ -417,53 +412,72 @@ private fun RemoteBackupUnlockDialog(
                                     keyFileBytes?.close()
                                     keyFileBytes = null
                                     keyFileName = null
-                                }
-                            ) { Text("Clear") }
+                                },
+                                enabled = !isDecrypting
+                            ) {
+                                Text("Clear")
+                            }
                         }
-                    }
-                }
-
-                if (errorMessage != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    TextButton(onClick = onCancel, enabled = !isDecrypting) { Text("Cancel") }
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = ::submitDecrypt, enabled = !isDecrypting) {
-                        if (isDecrypting) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(if (isDecrypting) "Decrypting..." else "Compare Vaults")
                     }
                 }
             }
+
+            if (errorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = onCancel, enabled = !isDecrypting) {
+                    Text("Cancel")
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = ::submitDecrypt,
+                    enabled = !isDecrypting,
+                    colors = deadboltPrimaryButtonColors(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (isDecrypting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isDecrypting) "Decrypting..." else "Compare Vaults")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VaultDiffMergeDialog(
+fun VaultDiffMergeScreen(
     container: DeadboltAppContainer,
     state: PendingImportUiState.ReadyToMerge,
     onCancel: () -> Unit,
     onMerged: (MergeSummary) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val diff: VaultDiffSummary = state.diffSummary
@@ -479,36 +493,79 @@ private fun VaultDiffMergeDialog(
     var isMerging by remember { mutableStateOf(false) }
     var mergeError by remember { mutableStateOf<String?>(null) }
 
-    SecureDialog(
-        onDismissRequest = { if (!isMerging) onCancel() },
-        dismissOnBackPress = !isMerging,
-        dismissOnClickOutside = !isMerging
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 640.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
-                Text(
-                    text = "Review Merge Changes",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = "Comparing local vault against ${state.displayName} (${diff.remoteDatabaseName}). No changes are written until you tap Merge.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    fun submitMerge() {
+        if (isMerging || !diff.hasChanges) return
+        isMerging = true
+        mergeError = null
+        scope.launch {
+            val res = container.sessionManager.applyPendingMerge(resolutions.toMap())
+            isMerging = false
+            res.onSuccess { summary ->
+                onMerged(summary)
+            }.onFailure { err ->
+                val msg = err.message ?: "Merge failed."
+                mergeError = msg
+                onShowMessage(msg)
+            }
+        }
+    }
 
-                // Color-Coded Summary Pills
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onCancel, enabled = !isMerging) {
+                        Icon(DeadboltIcons.Close, contentDescription = "Cancel merge")
+                    }
+                },
+                title = {
+                    Text(
+                        text = "Review Backup Merge",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                actions = {
+                    Button(
+                        onClick = ::submitMerge,
+                        enabled = !isMerging && diff.hasChanges,
+                        colors = deadboltPrimaryButtonColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        if (isMerging) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (isMerging) "Merging..." else "Apply Merge")
+                    }
+                }
+            )
+        },
+        modifier = modifier.fillMaxSize()
+    ) { innerPadding ->
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = "Comparing local vault with ${state.displayName} (${diff.remoteDatabaseName}). No changes are written until you apply.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // Color-Coded Summary Pills (2x2 Grid)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -543,99 +600,68 @@ private fun VaultDiffMergeDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
 
-                if (!diff.hasChanges && diff.resurrectedEntries.isEmpty()) {
-                    Surface(
-                        color = secColors.verifiedContainer,
-                        contentColor = secColors.onVerifiedContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Vaults are already in sync \u2014 zero entry differences detected.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                } else {
-                    if (diff.addedEntries.isNotEmpty()) {
-                        DiffSectionList("New Entries From Backup", diff.addedEntries)
-                    }
-                    if (diff.updatedEntries.isNotEmpty()) {
-                        DiffSectionList("Fast-Forward Updates", diff.updatedEntries)
-                    }
-                    if (diff.deletedEntries.isNotEmpty()) {
-                        DiffSectionList("Deleted Remotely (Tombstone)", diff.deletedEntries)
-                    }
-                    if (diff.resurrectedEntries.isNotEmpty()) {
-                        DiffSectionList("Kept Locally (Edited After Delete)", diff.resurrectedEntries)
-                    }
-                    if (diff.conflicts.isNotEmpty()) {
-                        HorizontalDivider()
-                        Text(
-                            text = "Resolve Conflicts (${diff.conflicts.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        diff.conflicts.forEach { conflict ->
-                            ConflictResolutionCard(
-                                conflict = conflict,
-                                selected = resolutions[conflict.uuid]
-                                    ?: ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER,
-                                onSelect = { choice -> resolutions[conflict.uuid] = choice },
-                                enabled = !isMerging
-                            )
-                        }
-                    }
-                }
-
-                if (mergeError != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = mergeError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.End,
+            if (mergeError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TextButton(onClick = onCancel, enabled = !isMerging) { Text("Cancel") }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (isMerging) return@Button
-                            isMerging = true
-                            mergeError = null
-                            scope.launch {
-                                val res = container.sessionManager.applyPendingMerge(resolutions.toMap())
-                                isMerging = false
-                                res.onSuccess { summary ->
-                                    onMerged(summary)
-                                }.onFailure { err ->
-                                    val msg = err.message ?: "Merge failed."
-                                    mergeError = msg
-                                    onShowMessage(msg)
-                                }
-                            }
-                        },
-                        enabled = !isMerging && diff.hasChanges
-                    ) {
-                        if (isMerging) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(if (isMerging) "Merging..." else "Merge & Save Vault")
+                    Text(
+                        text = mergeError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            if (!diff.hasChanges && diff.resurrectedEntries.isEmpty()) {
+                Surface(
+                    color = secColors.verifiedContainer,
+                    contentColor = secColors.onVerifiedContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Vaults are already in sync \u2014 zero entry differences detected.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                if (diff.addedEntries.isNotEmpty()) {
+                    DiffSectionCard("New Entries From Backup", diff.addedEntries)
+                }
+                if (diff.updatedEntries.isNotEmpty()) {
+                    DiffSectionCard("Fast-Forward Updates", diff.updatedEntries)
+                }
+                if (diff.deletedEntries.isNotEmpty()) {
+                    DiffSectionCard("Deleted Remotely", diff.deletedEntries)
+                }
+                if (diff.resurrectedEntries.isNotEmpty()) {
+                    DiffSectionCard("Kept Locally (Edited After Delete)", diff.resurrectedEntries)
+                }
+                if (diff.conflicts.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = "Resolve Conflicts (${diff.conflicts.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    diff.conflicts.forEach { conflict ->
+                        ConflictResolutionCard(
+                            conflict = conflict,
+                            selected = resolutions[conflict.uuid]
+                                ?: ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER,
+                            onSelect = { choice -> resolutions[conflict.uuid] = choice },
+                            enabled = !isMerging
+                        )
                     }
                 }
             }
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -650,37 +676,46 @@ private fun DiffCountBadge(
     Surface(
         color = containerColor,
         contentColor = contentColor,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = modifier
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         )
     }
 }
 
 @Composable
-private fun DiffSectionList(
+private fun DiffSectionCard(
     title: String,
     items: List<DiffEntryItem>
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleSmall)
-        items.take(6).forEach { item ->
-            Text(
-                text = "\u2022 ${item.title}" + if (item.username.isNotBlank()) " (${item.username})" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (items.size > 6) {
-            Text(
-                text = "...and ${items.size - 6} more",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            items.take(6).forEach { item ->
+                Text(
+                    text = "\u2022 ${item.title}" + if (item.username.isNotBlank()) " (${item.username})" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (items.size > 6) {
+                Text(
+                    text = "...and ${items.size - 6} more",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -692,15 +727,14 @@ private fun ConflictResolutionCard(
     onSelect: (ConflictResolution) -> Unit,
     enabled: Boolean
 ) {
-    val secColors = DeadboltThemeTokens.securityColors
-    Surface(
-        color = secColors.warningContainer.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(12.dp),
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier.padding(16.dp)
         ) {
             Text(
                 text = conflict.localTitle.ifBlank { conflict.remoteTitle.ifBlank { "Untitled Entry" } },
@@ -712,8 +746,8 @@ private fun ConflictResolutionCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Local: ${TimestampFormatter.formatDateTimeUtc(conflict.localLastModified)} \u2022 " +
-                    "Backup: ${TimestampFormatter.formatDateTimeUtc(conflict.remoteLastModified)}",
+                text = "Local: ${formatLocalBackupTimestamp(conflict.localLastModified)} \u2022 " +
+                    "Backup: ${formatLocalBackupTimestamp(conflict.remoteLastModified)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -727,7 +761,9 @@ private fun ConflictResolutionCard(
             options.forEach { (resolution, label) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = enabled) { onSelect(resolution) }
                 ) {
                     RadioButton(
                         selected = selected == resolution,
@@ -744,7 +780,7 @@ private fun ConflictResolutionCard(
     }
 }
 
-private fun formatMergeSummaryMessage(summary: MergeSummary): String {
+fun formatMergeSummaryMessage(summary: MergeSummary): String {
     val parts = buildList {
         if (summary.addedCount > 0) add("${summary.addedCount} added")
         if (summary.updatedCount > 0) add("${summary.updatedCount} updated")

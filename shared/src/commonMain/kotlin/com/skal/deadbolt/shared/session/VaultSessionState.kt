@@ -129,7 +129,9 @@ sealed interface VaultSessionState {
         val hasBiometricBlob: Boolean,
         val biometricAvailability: BiometricAvailability,
         val lastLockReason: LockReason? = null,
-        val biometricInvalidatedNotice: Boolean = false
+        val biometricInvalidatedNotice: Boolean = false,
+        val hardwareTier: HardwareSecurityTier? = null,
+        val vaultName: String? = null
     ) : VaultSessionState
 
     data class Unlocked(

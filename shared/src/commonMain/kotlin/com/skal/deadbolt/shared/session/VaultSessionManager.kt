@@ -81,6 +81,7 @@ class VaultSessionManager(
     private var activeVault: Vault? = null
     private var activeCompositeKey: SecretBytes? = null
     private var activeHardwareTier: HardwareSecurityTier? = null
+    private var lastKnownVaultName: String? = null
     private var vaultRevisionCounter: Long = 0L
 
     private var pendingImportFileName: String? = null
@@ -234,6 +235,7 @@ class VaultSessionManager(
                         biometricBlobStore.clear()
                         backupStateTracker.reset()
                         wipeActiveSecretsLocked()
+                        lastKnownVaultName = null
                         autoLockController.setVaultUnlocked(false)
                         _state.value = buildLockedState(
                             lastLockReason = null,
@@ -1388,6 +1390,7 @@ class VaultSessionManager(
     }
 
     private fun publishUnlockedLocked(vault: Vault) {
+        lastKnownVaultName = vault.meta.databaseName.takeIf { it.isNotBlank() }
         val genHistorySummary = vault.generatorHistory
             .sortedByDescending { it.createdAtEpochSeconds }
             .map { rec ->
@@ -1412,12 +1415,17 @@ class VaultSessionManager(
     private fun buildLockedState(
         lastLockReason: LockReason?,
         biometricInvalidatedNotice: Boolean
-    ): VaultSessionState.Locked = VaultSessionState.Locked(
-        hasBiometricBlob = biometricBlobStore.load() != null,
-        biometricAvailability = biometricManager.checkAvailability(),
-        lastLockReason = lastLockReason,
-        biometricInvalidatedNotice = biometricInvalidatedNotice
-    )
+    ): VaultSessionState.Locked {
+        val wrapped = biometricBlobStore.load()
+        return VaultSessionState.Locked(
+            hasBiometricBlob = wrapped != null,
+            biometricAvailability = biometricManager.checkAvailability(),
+            lastLockReason = lastLockReason,
+            biometricInvalidatedNotice = biometricInvalidatedNotice,
+            hardwareTier = wrapped?.tier,
+            vaultName = lastKnownVaultName
+        )
+    }
 
     private fun buildVaultEntryFromDraft(
         uuid: VaultUuid,
