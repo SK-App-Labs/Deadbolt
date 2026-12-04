@@ -417,6 +417,7 @@ private fun VaultListPane(
                         VaultFilterChip.CARDS -> "Cards"
                         VaultFilterChip.NOTES -> "Notes"
                         VaultFilterChip.IDENTITIES -> "Identities"
+                        VaultFilterChip.PASSKEYS -> "Passkeys"
                         VaultFilterChip.RECYCLE_BIN -> "Recycle Bin (${snapshot.recycleBinCount})"
                     }
                     FilterChip(

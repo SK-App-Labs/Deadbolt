@@ -12,6 +12,7 @@ enum class VaultFilterChip {
     CARDS,
     NOTES,
     IDENTITIES,
+    PASSKEYS,
     RECYCLE_BIN;
 
     fun toCategoryOrNull(): EntryCategory? = when (this) {
@@ -19,6 +20,7 @@ enum class VaultFilterChip {
         CARDS -> EntryCategory.CARD
         NOTES -> EntryCategory.SECURE_NOTE
         IDENTITIES -> EntryCategory.IDENTITY
+        PASSKEYS -> EntryCategory.PASSKEY
         ALL, RECYCLE_BIN -> null
     }
 }
@@ -179,3 +181,8 @@ sealed interface PendingImportUiState {
         val diffSummary: VaultDiffSummary
     ) : PendingImportUiState
 }
+
+data class ChangeCredentialsResult(
+    val biometricsRewrapped: Boolean,
+    val biometricWarning: String? = null
+)

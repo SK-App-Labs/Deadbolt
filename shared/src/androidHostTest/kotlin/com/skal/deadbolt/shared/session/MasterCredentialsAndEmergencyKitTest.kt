@@ -74,7 +74,9 @@ class MasterCredentialsAndEmergencyKitTest {
                 newSecretKey = newSecretKey,
                 rewrapBiometrics = true
             )
-            assertTrue(changeRes.isSuccess)
+            val changeOutcome = changeRes.getOrThrow()
+            assertTrue(changeOutcome.biometricsRewrapped)
+            assertNull(changeOutcome.biometricWarning)
             assertTrue(newSecretKey.isDestroyed)
 
             // 4. Export Emergency Kit PDF from unlocked session:
@@ -105,6 +107,28 @@ class MasterCredentialsAndEmergencyKitTest {
             manager.updateAutoLockConfig(customAutoLock)
             assertEquals(customAutoLock, harness.autoLock.config)
             assertEquals(customAutoLock, assertIs<VaultSessionState.Unlocked>(manager.state.value).autoLockConfig)
+
+            // 6. Cancelled biometric re-wrap during credential change still commits disk & active key,
+            //    turns off biometrics, and reports biometricWarning
+            val thirdMaster = "third-obsidian-beacon-harbor-velvet-nebula"
+            val currentSkForVerify = SecretKey128.parse(
+                SecretChars.wrapCopy(newSecretKeyFormattedStr.toCharArray())
+            )
+            harness.biometrics.simulateCancelOnWrap = true
+            val cancelledWrapRes = manager.changeMasterCredentials(
+                currentPassword = SecretChars.wrapCopy(newMaster.toCharArray()),
+                currentSecretKey = currentSkForVerify,
+                newPassword = SecretChars.wrapCopy(thirdMaster.toCharArray()),
+                rewrapBiometrics = true
+            ).getOrThrow()
+            harness.biometrics.simulateCancelOnWrap = false
+            assertFalse(cancelledWrapRes.biometricsRewrapped)
+            assertNotNull(cancelledWrapRes.biometricWarning)
+            assertNull(assertIs<VaultSessionState.Unlocked>(manager.state.value).hardwareTier)
+            assertNull(harness.container.biometricBlobStore.load())
+
+            // Re-enable biometrics for the new thirdMaster key, then lock & test cold-start
+            assertIs<BiometricResult.Success<HardwareSecurityTier>>(manager.enableBiometrics())
 
             // Lock vault: old password fails, biometric unwrap succeeds with re-wrapped key
             manager.lockNow()

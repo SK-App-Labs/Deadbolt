@@ -138,7 +138,8 @@ sealed interface VaultSessionState {
         val hardwareTier: HardwareSecurityTier?,
         val autoLockConfig: AutoLockConfig = AutoLockConfig(),
         val generatorHistory: List<GeneratorHistoryItemSummary> = emptyList(),
-        val pendingImport: PendingImportUiState? = null
+        val pendingImport: PendingImportUiState? = null,
+        val vaultRevision: Long = 0L
     ) : VaultSessionState
 }
 

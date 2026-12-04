@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,8 +54,10 @@ import com.skal.deadbolt.shared.ui.components.TimestampFormatter
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EntryDetailScreen(
     container: DeadboltAppContainer,
@@ -67,20 +71,11 @@ fun EntryDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
-    val entrySummary = remember(unlockedState.vaultSnapshot.entries, entryUuid) {
-        unlockedState.vaultSnapshot.entries.firstOrNull { it.uuid == entryUuid }
-    }
-    val refreshKey = remember(entrySummary) {
-        Triple(
-            entrySummary?.lastModifiedEpochSeconds ?: 0L,
-            entrySummary?.historyCount ?: 0,
-            entrySummary?.inRecycleBin ?: false
-        )
-    }
 
     var metadata by remember(entryUuid) { mutableStateOf<EntryDetailMetadata?>(null) }
     var secretBundle by remember(entryUuid) { mutableStateOf<EntrySecretBundle?>(null) }
     var isLoading by remember(entryUuid) { mutableStateOf(true) }
+    var isDisposed by remember(entryUuid) { mutableStateOf(false) }
 
     var passwordRevealed by remember(entryUuid) { mutableStateOf(false) }
     var otpRevealed by remember(entryUuid) { mutableStateOf(false) }
@@ -91,10 +86,14 @@ fun EntryDetailScreen(
     var showDeleteConfirm by remember(entryUuid) { mutableStateOf(false) }
     var pendingRestoreHistoryIndex by remember(entryUuid) { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(entryUuid, refreshKey) {
+    LaunchedEffect(entryUuid, unlockedState.vaultRevision) {
         isLoading = true
         val meta = container.sessionManager.readEntryDetail(entryUuid)
         val bundle = container.sessionManager.readEntrySecrets(entryUuid)
+        if (!isActive || isDisposed) {
+            bundle?.close()
+            return@LaunchedEffect
+        }
         secretBundle?.close()
         metadata = meta
         secretBundle = bundle
@@ -108,6 +107,7 @@ fun EntryDetailScreen(
     // CRITICAL MEMORY HYGIENE: Zeroize every decrypted SecretChars copy immediately on leave.
     DisposableEffect(entryUuid) {
         onDispose {
+            isDisposed = true
             secretBundle?.close()
             secretBundle = null
         }
@@ -500,7 +500,10 @@ fun EntryDetailScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             detail.tags.forEach { tag ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.secondaryContainer,

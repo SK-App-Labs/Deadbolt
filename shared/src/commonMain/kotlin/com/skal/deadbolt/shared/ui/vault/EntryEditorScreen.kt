@@ -61,6 +61,7 @@ import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.generator.InlineGeneratorDialog
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private class EditableCustomField(
@@ -158,16 +159,17 @@ fun EntryEditorScreen(
 
     // Evaluate password strength dynamically without retaining String copies.
     LaunchedEffect(passwordState) {
-        snapshotFlow { passwordState.text.length to passwordState.text.hashCode() }
-            .collect { (len, _) ->
-                if (len == 0) {
-                    strengthReport = null
-                } else {
-                    passwordState.extractSecretChars(clearAfter = false).use { tmp ->
-                        strengthReport = PasswordStrengthEvaluator.evaluate(tmp)
-                    }
-                }
+        snapshotFlow {
+            val seq = passwordState.text
+            if (seq.isEmpty()) {
+                null
+            } else {
+                val chars = CharArray(seq.length) { idx -> seq[idx] }
+                SecretChars.adopt(chars).use { PasswordStrengthEvaluator.evaluate(it) }
             }
+        }.collectLatest { report ->
+            strengthReport = report
+        }
     }
 
     // CRITICAL MEMORY HYGIENE: Wipe all secure TextFieldStates when leaving the editor.
@@ -199,69 +201,73 @@ fun EntryEditorScreen(
         isSaving = true
         errorMessage = null
 
-        val passwordSecret = passwordState.extractSecretChars(clearAfter = false)
-        val otpSecret = if (otpState.text.isNotEmpty()) {
-            otpState.extractSecretChars(clearAfter = false)
-        } else {
-            null
-        }
-        val parsedTags = tagsText
-            .split(',', ';')
-            .map { it.trim().removePrefix("#") }
-            .filter { it.isNotEmpty() }
-            .distinct()
-
-        val fieldDrafts = customFields
-            .filter { it.name.trim().isNotEmpty() }
-            .map { cf ->
-                if (cf.isProtected) {
-                    CustomFieldDraft.Protected(
-                        name = cf.name.trim(),
-                        value = cf.secretState.extractSecretChars(clearAfter = false)
-                    )
-                } else {
-                    CustomFieldDraft.Plain(
-                        name = cf.name.trim(),
-                        value = cf.plainValue
-                    )
-                }
-            }
-
-        val draft = EntryDraft(
-            title = cleanTitle,
-            username = username.trim(),
-            password = passwordSecret,
-            url = url.trim(),
-            notes = notes,
-            otpUri = otpSecret,
-            category = category,
-            tags = parsedTags,
-            customFields = fieldDrafts
-        )
-
         scope.launch {
-            if (entryUuid == null) {
-                val res = container.sessionManager.createEntry(draft)
-                isSaving = false
-                res.onSuccess { newId ->
-                    passwordState.wipeAndClear()
-                    otpState.wipeAndClear()
-                    customFields.forEach { it.wipeSecrets() }
-                    onSaved(newId)
-                }.onFailure { err ->
-                    errorMessage = err.message ?: "Failed to create entry."
+            var draft: EntryDraft? = null
+            try {
+                val passwordSecret = passwordState.extractSecretChars(clearAfter = false)
+                val otpSecret = if (otpState.text.isNotEmpty()) {
+                    otpState.extractSecretChars(clearAfter = false)
+                } else {
+                    null
                 }
-            } else {
-                val res = container.sessionManager.updateEntry(entryUuid, draft)
-                isSaving = false
-                res.onSuccess {
-                    passwordState.wipeAndClear()
-                    otpState.wipeAndClear()
-                    customFields.forEach { it.wipeSecrets() }
-                    onSaved(entryUuid)
-                }.onFailure { err ->
-                    errorMessage = err.message ?: "Failed to update entry."
+                val parsedTags = tagsText
+                    .split(',', ';')
+                    .map { it.trim().removePrefix("#") }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+
+                val fieldDrafts = customFields
+                    .filter { it.name.trim().isNotEmpty() }
+                    .map { cf ->
+                        if (cf.isProtected) {
+                            CustomFieldDraft.Protected(
+                                name = cf.name.trim(),
+                                value = cf.secretState.extractSecretChars(clearAfter = false)
+                            )
+                        } else {
+                            CustomFieldDraft.Plain(
+                                name = cf.name.trim(),
+                                value = cf.plainValue
+                            )
+                        }
+                    }
+
+                draft = EntryDraft(
+                    title = cleanTitle,
+                    username = username.trim(),
+                    password = passwordSecret,
+                    url = url.trim(),
+                    notes = notes,
+                    otpUri = otpSecret,
+                    category = category,
+                    tags = parsedTags,
+                    customFields = fieldDrafts
+                )
+
+                if (entryUuid == null) {
+                    val res = container.sessionManager.createEntry(draft)
+                    res.onSuccess { newId ->
+                        passwordState.wipeAndClear()
+                        otpState.wipeAndClear()
+                        customFields.forEach { it.wipeSecrets() }
+                        onSaved(newId)
+                    }.onFailure { err ->
+                        errorMessage = err.message ?: "Failed to create entry."
+                    }
+                } else {
+                    val res = container.sessionManager.updateEntry(entryUuid, draft)
+                    res.onSuccess {
+                        passwordState.wipeAndClear()
+                        otpState.wipeAndClear()
+                        customFields.forEach { it.wipeSecrets() }
+                        onSaved(entryUuid)
+                    }.onFailure { err ->
+                        errorMessage = err.message ?: "Failed to update entry."
+                    }
                 }
+            } finally {
+                draft?.close()
+                isSaving = false
             }
         }
     }
@@ -603,8 +609,14 @@ fun EntryEditorScreen(
                 generated.secret.useChars { chars ->
                     passwordState.replaceFromCharArray(chars)
                 }
-                scope.launch {
-                    container.sessionManager.recordGeneratedSecret(generated)
+                val job = container.appScope.launch {
+                    try {
+                        container.sessionManager.recordGeneratedSecret(generated)
+                    } finally {
+                        generated.close()
+                    }
+                }
+                if (job.isCancelled) {
                     generated.close()
                 }
                 showInlineGenerator = false

@@ -63,6 +63,7 @@ import com.skal.deadbolt.shared.ui.components.TimestampFormatter
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -74,7 +75,6 @@ fun GeneratorScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
     var showHistoryDialog by remember { mutableStateOf(false) }
 
     GeneratorControlsBody(
@@ -88,8 +88,16 @@ fun GeneratorScreen(
                 secret = generated.secret
             )
             val handoffCopy = SecretChars.adopt(generated.secret.copyChars())
-            scope.launch {
-                container.sessionManager.recordGeneratedSecret(generated)
+            val detached = detachGeneratedSecret(generated)
+            val job = container.appScope.launch {
+                try {
+                    container.sessionManager.recordGeneratedSecret(detached)
+                } finally {
+                    detached.close()
+                }
+            }
+            if (job.isCancelled) {
+                detached.close()
             }
             onCopyAndSaveAsNewEntry(handoffCopy)
         },
@@ -99,10 +107,26 @@ fun GeneratorScreen(
                 label = "Generated secret",
                 secret = generated.secret
             )
-            scope.launch {
-                container.sessionManager.recordGeneratedSecret(generated)
+            val detached = detachGeneratedSecret(generated)
+            val job = container.appScope.launch {
+                try {
+                    val res = container.sessionManager.recordGeneratedSecret(detached)
+                    res.onSuccess {
+                        onShowMessage("Copied to clipboard (auto-wipes in 30s) & saved to encrypted history.")
+                    }.onFailure { err ->
+                        onShowMessage(
+                            "Copied to clipboard (auto-wipes in 30s), but history was not saved: " +
+                                (err.message ?: "Vault locked.")
+                        )
+                    }
+                } finally {
+                    detached.close()
+                }
             }
-            onShowMessage("Copied to clipboard (auto-wipes in 30s) & saved to encrypted history.")
+            if (job.isCancelled) {
+                detached.close()
+                onShowMessage("Copied to clipboard (auto-wipes in 30s).")
+            }
         },
         modifier = modifier
             .fillMaxSize()
@@ -119,6 +143,14 @@ fun GeneratorScreen(
         )
     }
 }
+
+private fun detachGeneratedSecret(generated: GeneratedSecret): GeneratedSecret = GeneratedSecret(
+    secret = SecretChars.adopt(generated.secret.copyChars()),
+    mode = generated.mode,
+    entropyBits = generated.entropyBits,
+    strengthTier = generated.strengthTier,
+    createdAtEpochSeconds = generated.createdAtEpochSeconds
+)
 
 /**
  * Inline CSPRNG generator presented inside Step 5A's [SecureDialog] (`FLAG_SECURE` enforced)
@@ -166,14 +198,7 @@ fun InlineGeneratorDialog(
                     onOpenHistory = null,
                     primaryActionLabel = "Use Password",
                     onPrimaryAction = { generated ->
-                        val detached = GeneratedSecret(
-                            secret = SecretChars.adopt(generated.secret.copyChars()),
-                            mode = generated.mode,
-                            entropyBits = generated.entropyBits,
-                            strengthTier = generated.strengthTier,
-                            createdAtEpochSeconds = generated.createdAtEpochSeconds
-                        )
-                        onUseSecret(detached)
+                        onUseSecret(detachGeneratedSecret(generated))
                     },
                     secondaryActionLabel = "Cancel",
                     onSecondaryAction = { onDismiss() }
@@ -669,10 +694,12 @@ fun GeneratorHistoryDialog(
 ) {
     val scope = rememberCoroutineScope()
     val revealedSecrets = remember { mutableStateMapOf<VaultUuid, SecretChars>() }
+    var isDisposed by remember { mutableStateOf(false) }
 
     // CRITICAL MEMORY HYGIENE: Zero all revealed generator history SecretChars immediately on close.
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed = true
             revealedSecrets.values.forEach { it.close() }
             revealedSecrets.clear()
         }
@@ -777,7 +804,11 @@ fun GeneratorHistoryDialog(
                                                     scope.launch {
                                                         val loaded = container.sessionManager.readGeneratorHistorySecret(item.id)
                                                         if (loaded != null) {
-                                                            revealedSecrets.put(item.id, loaded)?.close()
+                                                            if (!isActive || isDisposed) {
+                                                                loaded.close()
+                                                            } else {
+                                                                revealedSecrets.put(item.id, loaded)?.close()
+                                                            }
                                                         }
                                                     }
                                                 }

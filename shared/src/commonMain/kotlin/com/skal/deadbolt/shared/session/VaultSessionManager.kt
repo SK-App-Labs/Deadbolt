@@ -81,6 +81,7 @@ class VaultSessionManager(
     private var activeVault: Vault? = null
     private var activeCompositeKey: SecretBytes? = null
     private var activeHardwareTier: HardwareSecurityTier? = null
+    private var vaultRevisionCounter: Long = 0L
 
     private var pendingImportFileName: String? = null
     private var pendingImportRawBytes: ByteArray? = null
@@ -194,6 +195,7 @@ class VaultSessionManager(
                 activeHardwareTier = tier
                 createdVault = null
                 derivedCompositeKey = null
+                vaultRevisionCounter++
                 autoLockController.setVaultUnlocked(true)
                 publishUnlockedLocked(vault)
             }
@@ -301,6 +303,7 @@ class VaultSessionManager(
                 activeHardwareTier = tier
                 openedVault = null
                 derivedCompositeKey = null
+                vaultRevisionCounter++
                 autoLockController.setVaultUnlocked(true)
                 publishUnlockedLocked(vault)
             }
@@ -358,6 +361,7 @@ class VaultSessionManager(
                         activeCompositeKey = compositeKey
                         activeHardwareTier = wrapped.tier
                         openedVault = null
+                        vaultRevisionCounter++
                         autoLockController.setVaultUnlocked(true)
                         publishUnlockedLocked(opened)
                     }
@@ -706,20 +710,23 @@ class VaultSessionManager(
         return res
     }
 
-    suspend fun emptyRecycleBin(): Result<Int> {
-        val now = clockEpochSeconds()
-        var deletedCount = 0
-        val res = mutateAndSave { vault ->
-            val binUuid = vault.meta.recycleBinUuid
-                ?: return@mutateAndSave vault.deepCopy()
-            val binEntryUuids = vault.rootGroup.allEntriesWithParent()
+    suspend fun emptyRecycleBin(): Result<Int> = sessionMutex.withLock {
+        val currentVault = activeVault
+            ?: return@withLock Result.failure(IllegalStateException("Vault is locked."))
+        val binUuid = currentVault.meta.recycleBinUuid
+        val binEntryUuids = if (binUuid == null) {
+            emptyList()
+        } else {
+            currentVault.rootGroup.allEntriesWithParent()
                 .filter { (parentUuid, _) -> parentUuid == binUuid }
                 .map { (_, entry) -> entry.uuid }
-            deletedCount = binEntryUuids.size
-            if (binEntryUuids.isEmpty()) {
-                return@mutateAndSave vault.deepCopy()
-            }
-
+        }
+        if (binEntryUuids.isEmpty()) {
+            autoLockController.onUserInteraction()
+            return@withLock Result.success(0)
+        }
+        val now = clockEpochSeconds()
+        val res = mutateAndSaveLocked { vault ->
             var current = vault.deepCopy()
             try {
                 for (id in binEntryUuids) {
@@ -734,7 +741,7 @@ class VaultSessionManager(
             }
         }
         autoLockController.onUserInteraction()
-        return res.map { deletedCount }
+        res.map { binEntryUuids.size }
     }
 
     // -------------------------------------------------------------------------
@@ -785,8 +792,14 @@ class VaultSessionManager(
         SecretChars.adopt(record.secret.copyChars())
     }
 
-    suspend fun clearGeneratorHistory(): Result<Unit> {
-        val res = mutateAndSave { vault ->
+    suspend fun clearGeneratorHistory(): Result<Unit> = sessionMutex.withLock {
+        val currentVault = activeVault
+            ?: return@withLock Result.failure(IllegalStateException("Vault is locked."))
+        if (currentVault.generatorHistory.isEmpty()) {
+            autoLockController.onUserInteraction()
+            return@withLock Result.success(Unit)
+        }
+        val res = mutateAndSaveLocked { vault ->
             vault.ensureOpen()
             Vault(
                 meta = vault.meta,
@@ -798,7 +811,7 @@ class VaultSessionManager(
             )
         }
         autoLockController.onUserInteraction()
-        return res
+        res
     }
 
     // -------------------------------------------------------------------------
@@ -1000,8 +1013,11 @@ class VaultSessionManager(
             currentVault.close()
             activeVault = mergeResult.mergedVault
             mergedVault = null
-
+            vaultRevisionCounter++
+            wipePendingImportLocked()
             backupStateTracker.recordVaultMutation()
+            publishUnlockedLocked(mergeResult.mergedVault)
+
             val summary = MergeSummary(
                 addedCount = mergeResult.addedCount,
                 updatedCount = mergeResult.fastForwardedCount,
@@ -1015,9 +1031,6 @@ class VaultSessionManager(
         } catch (t: Throwable) {
             mergedVault?.close()
             Result.failure(t)
-        } finally {
-            wipePendingImportLocked()
-            activeVault?.let { publishUnlockedLocked(it) }
         }
     }
 
@@ -1040,7 +1053,7 @@ class VaultSessionManager(
         newSecretKey: SecretBytes? = null,
         newKeyFile: SecretBytes? = null,
         rewrapBiometrics: Boolean
-    ): Result<Unit> {
+    ): Result<ChangeCredentialsResult> {
         var newCompositeKey: SecretBytes? = null
         try {
             if (newPassword.size == 0 && newSecretKey == null && newKeyFile == null) {
@@ -1050,92 +1063,132 @@ class VaultSessionManager(
                 return Result.failure(IllegalArgumentException("Current credentials are required."))
             }
 
-            val verifiedCurrent = withContext(cryptoDispatcher) {
-                try {
-                    VaultCredentials(
-                        masterPassword = currentPassword?.let { SecretChars.adopt(it.copyChars()) },
-                        keyFileRawBytes = currentKeyFile?.let { SecretBytes.adopt(it.copyBytes()) },
-                        secretKey128 = currentSecretKey?.let { SecretBytes.adopt(it.copyBytes()) }
-                    ).use { currentCreds ->
-                        codec.verifyContainerIntegrity(vaultStorage.readBytes(), currentCreds)
-                    }
-                    true
-                } catch (_: VaultAuthenticationException) {
-                    false
-                }
-            }
-            if (!verifiedCurrent) {
-                return Result.failure(IllegalArgumentException("Current Master Password, Secret Key, or Key File is incorrect."))
-            }
-
-            val derivedNewKey = withContext(cryptoDispatcher) {
-                VaultCredentials(
-                    masterPassword = SecretChars.adopt(newPassword.copyChars()),
-                    keyFileRawBytes = newKeyFile?.let { SecretBytes.adopt(it.copyBytes()) },
-                    secretKey128 = newSecretKey?.let { SecretBytes.adopt(it.copyBytes()) }
-                ).use { newCreds ->
-                    newCreds.composeCompositeKey()
-                }
-            }
-            newCompositeKey = derivedNewKey
-
-            val snapshotForWrite = sessionMutex.withLock {
+            val rotationResult = sessionMutex.withLock {
                 val vault = activeVault
-                    ?: return Result.failure(IllegalStateException("Vault is locked."))
-                vault.deepCopy()
-            }
-            try {
-                withContext(cryptoDispatcher) {
-                    VaultCredentials.fromCompositeKey(derivedNewKey).use { creds ->
-                        val kdbxBytes = codec.write(snapshotForWrite, creds, writeOptions)
-                        vaultStorage.writeAtomically(kdbxBytes) { written ->
-                            codec.verifyContainerIntegrity(written, creds)
+                    ?: return@withLock Result.failure<Unit>(IllegalStateException("Vault is locked."))
+
+                val verifiedCurrent = withContext(cryptoDispatcher) {
+                    try {
+                        VaultCredentials(
+                            masterPassword = currentPassword?.let { SecretChars.adopt(it.copyChars()) },
+                            keyFileRawBytes = currentKeyFile?.let { SecretBytes.adopt(it.copyBytes()) },
+                            secretKey128 = currentSecretKey?.let { SecretBytes.adopt(it.copyBytes()) }
+                        ).use { currentCreds ->
+                            codec.verifyContainerIntegrity(vaultStorage.readBytes(), currentCreds)
+                        }
+                        true
+                    } catch (_: VaultAuthenticationException) {
+                        false
+                    }
+                }
+                if (!verifiedCurrent) {
+                    return@withLock Result.failure<Unit>(
+                        IllegalArgumentException("Current Master Password, Secret Key, or Key File is incorrect.")
+                    )
+                }
+
+                val derivedNewKey = withContext(cryptoDispatcher) {
+                    VaultCredentials(
+                        masterPassword = SecretChars.adopt(newPassword.copyChars()),
+                        keyFileRawBytes = newKeyFile?.let { SecretBytes.adopt(it.copyBytes()) },
+                        secretKey128 = newSecretKey?.let { SecretBytes.adopt(it.copyBytes()) }
+                    ).use { newCreds ->
+                        newCreds.composeCompositeKey()
+                    }
+                }
+                newCompositeKey = derivedNewKey
+
+                val snapshotForWrite = vault.deepCopy()
+                try {
+                    withContext(cryptoDispatcher) {
+                        VaultCredentials.fromCompositeKey(derivedNewKey).use { creds ->
+                            val kdbxBytes = codec.write(snapshotForWrite, creds, writeOptions)
+                            vaultStorage.writeAtomically(kdbxBytes) { written ->
+                                codec.verifyContainerIntegrity(written, creds)
+                            }
                         }
                     }
+                } finally {
+                    snapshotForWrite.close()
                 }
-            } finally {
-                snapshotForWrite.close()
+
+                activeCompositeKey?.close()
+                activeCompositeKey = derivedNewKey
+                newCompositeKey = null
+
+                val oldAlias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
+                biometricBlobStore.clear()
+                biometricManager.deleteHardwareKey(oldAlias)
+                activeHardwareTier = null
+
+                vaultRevisionCounter++
+                backupStateTracker.recordVaultMutation()
+                publishUnlockedLocked(vault)
+                Result.success(Unit)
             }
 
-            val oldAlias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
-            var updatedTier: HardwareSecurityTier? = null
-            if (rewrapBiometrics) {
-                val prompt = BiometricPromptSpec(
+            if (rotationResult.isFailure) {
+                return Result.failure(
+                    rotationResult.exceptionOrNull() ?: IllegalStateException("Failed to rotate credentials.")
+                )
+            }
+
+            if (!rewrapBiometrics) {
+                autoLockController.onUserInteraction()
+                return Result.success(ChangeCredentialsResult(biometricsRewrapped = false))
+            }
+
+            val rewrapRes = enableBiometrics(
+                BiometricPromptSpec(
                     title = "Update Biometric Unlock",
                     subtitle = "Bind your updated vault key to device security hardware"
                 )
-                val wrapRes = autoLockController.withSystemDialogExemption {
-                    biometricManager.wrapDekWithBiometrics(derivedNewKey, prompt)
+            )
+            return when (rewrapRes) {
+                is BiometricResult.Success -> {
+                    Result.success(ChangeCredentialsResult(biometricsRewrapped = true))
                 }
-                if (wrapRes is BiometricResult.Success) {
-                    updatedTier = wrapRes.value.tier
-                } else {
-                    biometricBlobStore.clear()
-                    biometricManager.deleteHardwareKey(oldAlias)
-                    updatedTier = null
+                BiometricResult.Cancelled -> {
+                    Result.success(
+                        ChangeCredentialsResult(
+                            biometricsRewrapped = false,
+                            biometricWarning = "Biometric re-wrap was cancelled; biometric unlock has been turned off."
+                        )
+                    )
                 }
-            } else {
-                biometricBlobStore.clear()
-                biometricManager.deleteHardwareKey(oldAlias)
-                updatedTier = null
+                BiometricResult.KeyPermanentlyInvalidated -> {
+                    Result.success(
+                        ChangeCredentialsResult(
+                            biometricsRewrapped = false,
+                            biometricWarning = "Biometric key was invalidated; biometric unlock has been turned off."
+                        )
+                    )
+                }
+                is BiometricResult.Lockout -> {
+                    Result.success(
+                        ChangeCredentialsResult(
+                            biometricsRewrapped = false,
+                            biometricWarning = "Biometric sensor is locked out; biometric unlock has been turned off."
+                        )
+                    )
+                }
+                is BiometricResult.HardwareUnavailable -> {
+                    Result.success(
+                        ChangeCredentialsResult(
+                            biometricsRewrapped = false,
+                            biometricWarning = "${rewrapRes.reason} Biometric unlock has been turned off."
+                        )
+                    )
+                }
+                is BiometricResult.Error -> {
+                    Result.success(
+                        ChangeCredentialsResult(
+                            biometricsRewrapped = false,
+                            biometricWarning = "Biometric re-wrap failed (${rewrapRes.message}); biometric unlock has been turned off."
+                        )
+                    )
+                }
             }
-
-            sessionMutex.withLock {
-                val vault = activeVault
-                if (vault == null) {
-                    derivedNewKey.close()
-                    newCompositeKey = null
-                    return Result.failure(IllegalStateException("Vault locked during credential change."))
-                }
-                activeCompositeKey?.close()
-                activeCompositeKey = derivedNewKey
-                activeHardwareTier = updatedTier
-                newCompositeKey = null
-                backupStateTracker.recordVaultMutation()
-                publishUnlockedLocked(vault)
-            }
-            autoLockController.onUserInteraction()
-            return Result.success(Unit)
         } catch (t: Throwable) {
             newCompositeKey?.close()
             return Result.failure(t)
@@ -1149,25 +1202,29 @@ class VaultSessionManager(
         }
     }
 
-    suspend fun enableBiometrics(): BiometricResult<HardwareSecurityTier> {
+    suspend fun enableBiometrics(
+        promptInfo: BiometricPromptSpec = BiometricPromptSpec(
+            title = "Enable Biometric Unlock",
+            subtitle = "Bind vault key to device security hardware"
+        )
+    ): BiometricResult<HardwareSecurityTier> {
         val keyCopy = sessionMutex.withLock {
             val activeKey = activeCompositeKey ?: return BiometricResult.Error(-1, "Vault is locked.")
             SecretBytes.adopt(activeKey.copyBytes())
         }
         return try {
-            val prompt = BiometricPromptSpec(
-                title = "Enable Biometric Unlock",
-                subtitle = "Bind vault key to device security hardware"
-            )
             when (
                 val wrapRes = autoLockController.withSystemDialogExemption {
-                    biometricManager.wrapDekWithBiometrics(keyCopy, prompt)
+                    biometricManager.wrapDekWithBiometrics(keyCopy, promptInfo)
                 }
             ) {
                 is BiometricResult.Success -> {
                     sessionMutex.withLock {
-                        activeHardwareTier = wrapRes.value.tier
-                        activeVault?.let { publishUnlockedLocked(it) }
+                        val vault = activeVault
+                        if (vault != null) {
+                            activeHardwareTier = wrapRes.value.tier
+                            publishUnlockedLocked(vault)
+                        }
                     }
                     autoLockController.onUserInteraction()
                     BiometricResult.Success(wrapRes.value.tier)
@@ -1248,13 +1305,17 @@ class VaultSessionManager(
     }
 
     suspend fun mutateAndSave(mutator: (Vault) -> Vault): Result<Unit> = sessionMutex.withLock {
+        mutateAndSaveLocked(mutator)
+    }
+
+    private suspend fun mutateAndSaveLocked(mutator: (Vault) -> Vault): Result<Unit> {
         val currentVault = activeVault
-            ?: return@withLock Result.failure(IllegalStateException("Vault is locked."))
+            ?: return Result.failure(IllegalStateException("Vault is locked."))
         val compositeKey = activeCompositeKey
-            ?: return@withLock Result.failure(IllegalStateException("No active composite key."))
+            ?: return Result.failure(IllegalStateException("No active composite key."))
 
         var updatedVault: Vault? = null
-        try {
+        return try {
             val mutated = mutator(currentVault)
             updatedVault = mutated
             withContext(cryptoDispatcher) {
@@ -1268,6 +1329,7 @@ class VaultSessionManager(
             currentVault.close()
             activeVault = mutated
             updatedVault = null
+            vaultRevisionCounter++
             backupStateTracker.recordVaultMutation()
             publishUnlockedLocked(mutated)
             Result.success(Unit)
@@ -1342,7 +1404,8 @@ class VaultSessionManager(
             hardwareTier = activeHardwareTier,
             autoLockConfig = autoLockController.config,
             generatorHistory = genHistorySummary,
-            pendingImport = pendingImportUiState
+            pendingImport = pendingImportUiState,
+            vaultRevision = vaultRevisionCounter
         )
     }
 

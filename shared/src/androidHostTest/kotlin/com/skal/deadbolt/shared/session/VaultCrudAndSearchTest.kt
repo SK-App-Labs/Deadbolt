@@ -136,8 +136,28 @@ class VaultCrudAndSearchTest {
             assertNull(manager.readEntryDetail(cardId))
             assertEquals(0, manager.searchActiveEntries("", VaultFilterChip.RECYCLE_BIN).size)
 
+            // No-op emptyRecycleBin when bin is already empty must NOT re-encrypt or bump revision
+            val revBeforeNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value).vaultRevision
+            val changesBeforeNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value).backupState.changesSinceLastExport
+            assertEquals(0, manager.emptyRecycleBin().getOrThrow())
+            val stateAfterNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value)
+            assertEquals(revBeforeNoOp, stateAfterNoOp.vaultRevision)
+            assertEquals(changesBeforeNoOp, stateAfterNoOp.backupState.changesSinceLastExport)
+
+            // Passkey category filter chip
+            val passkeyId = manager.createEntry(
+                EntryDraft(
+                    title = "Hardware Passkey",
+                    username = "alice@example.com",
+                    password = SecretChars.wrapCopy("passkey-placeholder".toCharArray()),
+                    category = EntryCategory.PASSKEY
+                )
+            ).getOrThrow()
+            assertEquals(listOf(passkeyId), manager.searchActiveEntries("", VaultFilterChip.PASSKEYS).map { it.uuid })
+
             val finalState = assertIs<VaultSessionState.Unlocked>(manager.state.value)
-            assertEquals(1, finalState.vaultSnapshot.entryCount)
+            assertEquals(2, finalState.vaultSnapshot.entryCount)
+            assertTrue(finalState.vaultRevision > revBeforeNoOp)
         } finally {
             appScope.cancel()
         }

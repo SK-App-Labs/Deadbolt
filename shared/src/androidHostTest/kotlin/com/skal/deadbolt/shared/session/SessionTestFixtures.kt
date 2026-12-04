@@ -45,9 +45,14 @@ internal class MutableEpochClock(var nowEpochSeconds: Long = 1_750_000_000L) {
 
 internal class TestByteStore : AtomicByteStore {
     private var data: ByteArray? = null
+    var failNextWrite: Boolean = false
     override fun exists(): Boolean = data != null
     override fun readAllBytes(): ByteArray? = data?.copyOf()
     override fun writeAtomic(bytes: ByteArray) {
+        if (failNextWrite) {
+            failNextWrite = false
+            throw IllegalStateException("Simulated atomic storage I/O failure")
+        }
         data = bytes.copyOf()
     }
     override fun delete() {
@@ -63,6 +68,8 @@ internal class TestPrivateStorage : AppPrivateStorage {
     override val backupStatePath: String = "mem/backup_state.bin"
     override fun createByteStore(filePath: String): AtomicByteStore =
         stores.getOrPut(filePath) { TestByteStore() }
+
+    fun getVaultByteStore(): TestByteStore = stores.getOrPut(vaultFilePath) { TestByteStore() }
 }
 
 internal class TestBiometricBackend : HardwareBiometricBackend {

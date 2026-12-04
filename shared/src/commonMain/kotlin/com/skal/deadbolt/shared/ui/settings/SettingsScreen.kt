@@ -1,5 +1,6 @@
 package com.skal.deadbolt.shared.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,10 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,20 +55,26 @@ import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.biometrics.BiometricResult
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
+import com.skal.deadbolt.core.vault.kdbx.KdbxCipher
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
+import com.skal.deadbolt.shared.session.ChangeCredentialsResult
 import com.skal.deadbolt.shared.session.VaultSessionManager
 import com.skal.deadbolt.shared.session.VaultSessionState
+import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthMeter
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.SecureDialog
 import com.skal.deadbolt.shared.ui.components.TimestampFormatter
 import com.skal.deadbolt.shared.ui.components.ZeroNetworkBadge
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecret
+import com.skal.deadbolt.shared.ui.components.contentEqualsSecretChars
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
 import com.skal.deadbolt.shared.ui.components.replaceFromCharArray
 import com.skal.deadbolt.shared.ui.components.wipeAndClear
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
+import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -118,8 +127,12 @@ fun SettingsScreen(
                     text = "${snapshot.databaseName} \u2022 ${snapshot.entryCount} entries \u2022 ${snapshot.recycleBinCount} in Recycle Bin",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                val cipherLabel = when (container.sessionManager.writeOptions.cipher) {
+                    KdbxCipher.CHACHA20 -> "ChaCha20"
+                    KdbxCipher.AES_256_CBC -> "AES-256-CBC"
+                }
                 Text(
-                    text = "Encryption: KDBX 4.1 \u2022 Argon2id (${kdf.memoryKiB / 1024} MiB, ${kdf.iterations} iter, ${kdf.parallelism} lanes) \u2022 AES-256 / ChaCha20",
+                    text = "Encryption: KDBX 4.1 \u2022 Argon2id (${kdf.memoryKiB / 1024} MiB, ${kdf.iterations} iter, ${kdf.parallelism} lanes) \u2022 $cipherLabel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -463,9 +476,10 @@ fun SettingsScreen(
             biometricReady = biometricAvailability == BiometricAvailability.READY,
             biometricsCurrentlyEnabled = unlockedState.hardwareTier != null,
             onDismiss = { showChangeCredentialsDialog = false },
-            onSuccess = {
+            onSuccess = { changeRes ->
                 showChangeCredentialsDialog = false
-                onShowMessage("Master credentials updated. Remember to export a fresh backup & Emergency Kit.")
+                val bioNote = changeRes.biometricWarning?.let { " $it" }.orEmpty()
+                onShowMessage("Master credentials updated.$bioNote Remember to export a fresh backup & Emergency Kit.")
             }
         )
     }
@@ -551,42 +565,45 @@ private fun EmergencyKitExportDialog(
                         onClick = {
                             if (isExporting) return@Button
                             errorMessage = null
-
-                            val formattedKeyToInclude: SecretChars? = if (secretKeyState.text.isNotEmpty()) {
-                                val raw = secretKeyState.extractSecretChars(clearAfter = false)
-                                try {
-                                    SecretKey128.parse(raw).use { parsed ->
-                                        SecretKey128.format(parsed)
-                                    }
-                                } catch (e: IllegalArgumentException) {
-                                    errorMessage = e.message ?: "Invalid Secret Key format."
-                                    return@Button
-                                } finally {
-                                    raw.close()
-                                }
-                            } else {
-                                null
-                            }
-
                             isExporting = true
                             scope.launch {
-                                val res = container.sessionManager.exportEmergencyKitPdf(
-                                    secretKeyToInclude = formattedKeyToInclude,
-                                    backupLocationHint = backupLocationHint
-                                )
-                                isExporting = false
-                                when (res) {
-                                    is DocumentExportResult.Success -> {
-                                        secretKeyState.wipeAndClear()
-                                        onShowMessage("Emergency Kit PDF exported: ${res.displayName}")
-                                        onDismiss()
+                                var formattedKeyToInclude: SecretChars? = null
+                                try {
+                                    if (secretKeyState.text.isNotEmpty()) {
+                                        val raw = secretKeyState.extractSecretChars(clearAfter = false)
+                                        formattedKeyToInclude = try {
+                                            SecretKey128.parse(raw).use { parsed ->
+                                                SecretKey128.format(parsed)
+                                            }
+                                        } catch (e: IllegalArgumentException) {
+                                            errorMessage = e.message ?: "Invalid Secret Key format."
+                                            return@launch
+                                        } finally {
+                                            raw.close()
+                                        }
                                     }
-                                    DocumentExportResult.Cancelled -> {
-                                        onShowMessage("Emergency Kit export cancelled.")
+
+                                    val res = container.sessionManager.exportEmergencyKitPdf(
+                                        secretKeyToInclude = formattedKeyToInclude,
+                                        backupLocationHint = backupLocationHint
+                                    )
+                                    formattedKeyToInclude = null
+                                    when (res) {
+                                        is DocumentExportResult.Success -> {
+                                            secretKeyState.wipeAndClear()
+                                            onShowMessage("Emergency Kit PDF exported: ${res.displayName}")
+                                            onDismiss()
+                                        }
+                                        DocumentExportResult.Cancelled -> {
+                                            onShowMessage("Emergency Kit export cancelled.")
+                                        }
+                                        is DocumentExportResult.Error -> {
+                                            errorMessage = res.message
+                                        }
                                     }
-                                    is DocumentExportResult.Error -> {
-                                        errorMessage = res.message
-                                    }
+                                } finally {
+                                    formattedKeyToInclude?.close()
+                                    isExporting = false
                                 }
                             }
                         },
@@ -606,7 +623,7 @@ private fun ChangeMasterCredentialsDialog(
     biometricReady: Boolean,
     biometricsCurrentlyEnabled: Boolean,
     onDismiss: () -> Unit,
-    onSuccess: () -> Unit
+    onSuccess: (ChangeCredentialsResult) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val currentPasswordState = remember { TextFieldState() }
@@ -620,26 +637,60 @@ private fun ChangeMasterCredentialsDialog(
     var newKeyFileBytes by remember { mutableStateOf<SecretBytes?>(null) }
     var newKeyFileName by remember { mutableStateOf<String?>(null) }
 
+    var generatedNewPasswordPreview by remember { mutableStateOf<SecretChars?>(null) }
+    var generatedNewSecretKeyPreview by remember { mutableStateOf<SecretChars?>(null) }
+    var confirmedRecordedOffline by remember { mutableStateOf(false) }
+    var isExportingKit by remember { mutableStateOf(false) }
+    var kitExportStatus by remember { mutableStateOf<String?>(null) }
+
     var showAdvancedFactors by remember { mutableStateOf(false) }
     var rewrapBiometrics by remember { mutableStateOf(biometricsCurrentlyEnabled && biometricReady) }
     var strengthReport by remember { mutableStateOf<PasswordStrengthReport?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val requiresOfflineConfirmation = generatedNewPasswordPreview != null || generatedNewSecretKeyPreview != null
+
     LaunchedEffect(newPasswordState) {
-        snapshotFlow { newPasswordState.text.length to newPasswordState.text.hashCode() }
-            .collect { (len, _) ->
-                if (len == 0) {
-                    strengthReport = null
-                } else {
-                    newPasswordState.extractSecretChars(clearAfter = false).use { tmp ->
-                        strengthReport = PasswordStrengthEvaluator.evaluate(tmp)
-                    }
+        snapshotFlow {
+            val seq = newPasswordState.text
+            val report = if (seq.isEmpty()) {
+                null
+            } else {
+                val chars = CharArray(seq.length) { idx -> seq[idx] }
+                SecretChars.adopt(chars).use { PasswordStrengthEvaluator.evaluate(it) }
+            }
+            val matchesPreview = generatedNewPasswordPreview?.let { seq.contentEqualsSecretChars(it) } ?: true
+            report to matchesPreview
+        }.collectLatest { (report, matchesPreview) ->
+            strengthReport = report
+            if (!matchesPreview) {
+                generatedNewPasswordPreview?.close()
+                generatedNewPasswordPreview = null
+                if (generatedNewSecretKeyPreview == null) {
+                    confirmedRecordedOffline = false
                 }
             }
+        }
     }
 
-    // CRITICAL MEMORY HYGIENE: Zero every password & key-file buffer on close.
+    LaunchedEffect(newSecretKeyState) {
+        snapshotFlow {
+            val seq = newSecretKeyState.text
+            generatedNewSecretKeyPreview?.let { seq.contentEqualsSecretChars(it) } ?: true
+        }.collectLatest { matchesPreview ->
+            if (!matchesPreview) {
+                generatedNewSecretKeyPreview?.close()
+                generatedNewSecretKeyPreview = null
+                kitExportStatus = null
+                if (generatedNewPasswordPreview == null) {
+                    confirmedRecordedOffline = false
+                }
+            }
+        }
+    }
+
+    // CRITICAL MEMORY HYGIENE: Zero every password, generated preview, & key-file buffer on close.
     DisposableEffect(Unit) {
         onDispose {
             currentPasswordState.wipeAndClear()
@@ -647,6 +698,10 @@ private fun ChangeMasterCredentialsDialog(
             newPasswordState.wipeAndClear()
             confirmPasswordState.wipeAndClear()
             newSecretKeyState.wipeAndClear()
+            generatedNewPasswordPreview?.close()
+            generatedNewPasswordPreview = null
+            generatedNewSecretKeyPreview?.close()
+            generatedNewSecretKeyPreview = null
             currentKeyFileBytes?.close()
             currentKeyFileBytes = null
             newKeyFileBytes?.close()
@@ -655,7 +710,7 @@ private fun ChangeMasterCredentialsDialog(
     }
 
     fun submitChange() {
-        if (isUpdating) return
+        if (isUpdating || isExportingKit) return
         errorMessage = null
 
         if (newPasswordState.text.isEmpty()) {
@@ -666,74 +721,108 @@ private fun ChangeMasterCredentialsDialog(
             errorMessage = "New Master Password and confirmation do not match."
             return
         }
-
-        val currentPwd = if (currentPasswordState.text.isNotEmpty()) {
-            currentPasswordState.extractSecretChars(clearAfter = false)
-        } else {
-            null
+        if (requiresOfflineConfirmation && !confirmedRecordedOffline) {
+            errorMessage = "Confirm that you have recorded the generated credentials offline."
+            return
         }
-        val currentSk = if (currentSecretKeyState.text.isNotEmpty()) {
-            val raw = currentSecretKeyState.extractSecretChars(clearAfter = false)
-            try {
-                SecretKey128.parse(raw)
-            } catch (e: IllegalArgumentException) {
-                currentPwd?.close()
-                errorMessage = "Current Secret Key invalid: ${e.message}"
-                return
-            } finally {
-                raw.close()
-            }
-        } else {
-            null
-        }
-        val newSk = if (newSecretKeyState.text.isNotEmpty()) {
-            val raw = newSecretKeyState.extractSecretChars(clearAfter = false)
-            try {
-                SecretKey128.parse(raw)
-            } catch (e: IllegalArgumentException) {
-                currentPwd?.close()
-                currentSk?.close()
-                errorMessage = "New Secret Key invalid: ${e.message}"
-                return
-            } finally {
-                raw.close()
-            }
-        } else {
-            null
-        }
-        val newPwd = newPasswordState.extractSecretChars(clearAfter = false)
-        val curKfCopy = currentKeyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
-        val newKfCopy = newKeyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
 
         isUpdating = true
         scope.launch {
-            val res = container.sessionManager.changeMasterCredentials(
-                currentPassword = currentPwd,
-                currentSecretKey = currentSk,
-                currentKeyFile = curKfCopy,
-                newPassword = newPwd,
-                newSecretKey = newSk,
-                newKeyFile = newKfCopy,
-                rewrapBiometrics = rewrapBiometrics
-            )
-            isUpdating = false
-            res.onSuccess {
-                currentPasswordState.wipeAndClear()
-                currentSecretKeyState.wipeAndClear()
-                newPasswordState.wipeAndClear()
-                confirmPasswordState.wipeAndClear()
-                newSecretKeyState.wipeAndClear()
-                onSuccess()
-            }.onFailure { err ->
-                errorMessage = err.message ?: "Failed to update Master Credentials."
+            var currentPwd: SecretChars? = null
+            var currentSk: SecretBytes? = null
+            var newSk: SecretBytes? = null
+            var newPwd: SecretChars? = null
+            var curKfCopy: SecretBytes? = null
+            var newKfCopy: SecretBytes? = null
+            try {
+                currentPwd = if (currentPasswordState.text.isNotEmpty()) {
+                    currentPasswordState.extractSecretChars(clearAfter = false)
+                } else {
+                    null
+                }
+                currentSk = if (currentSecretKeyState.text.isNotEmpty()) {
+                    val raw = currentSecretKeyState.extractSecretChars(clearAfter = false)
+                    try {
+                        SecretKey128.parse(raw)
+                    } catch (e: IllegalArgumentException) {
+                        errorMessage = "Current Secret Key invalid: ${e.message}"
+                        return@launch
+                    } finally {
+                        raw.close()
+                    }
+                } else {
+                    null
+                }
+                newSk = if (newSecretKeyState.text.isNotEmpty()) {
+                    val raw = newSecretKeyState.extractSecretChars(clearAfter = false)
+                    try {
+                        SecretKey128.parse(raw)
+                    } catch (e: IllegalArgumentException) {
+                        errorMessage = "New Secret Key invalid: ${e.message}"
+                        return@launch
+                    } finally {
+                        raw.close()
+                    }
+                } else {
+                    null
+                }
+                newPwd = newPasswordState.extractSecretChars(clearAfter = false)
+                curKfCopy = currentKeyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
+                newKfCopy = newKeyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
+
+                val res = container.sessionManager.changeMasterCredentials(
+                    currentPassword = currentPwd,
+                    currentSecretKey = currentSk,
+                    currentKeyFile = curKfCopy,
+                    newPassword = newPwd,
+                    newSecretKey = newSk,
+                    newKeyFile = newKfCopy,
+                    rewrapBiometrics = rewrapBiometrics
+                )
+                // Ownership transferred to changeMasterCredentials, which closes them in finally.
+                currentPwd = null
+                currentSk = null
+                newSk = null
+                newPwd = null
+                curKfCopy = null
+                newKfCopy = null
+
+                res.onSuccess { changeResult ->
+                    currentPasswordState.wipeAndClear()
+                    currentSecretKeyState.wipeAndClear()
+                    newPasswordState.wipeAndClear()
+                    confirmPasswordState.wipeAndClear()
+                    newSecretKeyState.wipeAndClear()
+                    generatedNewPasswordPreview?.close()
+                    generatedNewPasswordPreview = null
+                    generatedNewSecretKeyPreview?.close()
+                    generatedNewSecretKeyPreview = null
+                    currentKeyFileBytes?.close()
+                    currentKeyFileBytes = null
+                    currentKeyFileName = null
+                    newKeyFileBytes?.close()
+                    newKeyFileBytes = null
+                    newKeyFileName = null
+                    onSuccess(changeResult)
+                }.onFailure { err ->
+                    errorMessage = err.message ?: "Failed to update Master Credentials."
+                }
+            } finally {
+                currentPwd?.close()
+                currentSk?.close()
+                newSk?.close()
+                newPwd?.close()
+                curKfCopy?.close()
+                newKfCopy?.close()
+                isUpdating = false
             }
         }
     }
 
     SecureDialog(
-        onDismissRequest = { if (!isUpdating) onDismiss() },
-        dismissOnBackPress = !isUpdating,
-        dismissOnClickOutside = !isUpdating
+        onDismissRequest = { if (!isUpdating && !isExportingKit) onDismiss() },
+        dismissOnBackPress = !isUpdating && !isExportingKit,
+        dismissOnClickOutside = !isUpdating && !isExportingKit
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -741,7 +830,7 @@ private fun ChangeMasterCredentialsDialog(
             tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 680.dp)
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -783,8 +872,11 @@ private fun ChangeMasterCredentialsDialog(
                             .generatePassphrase(GeneratorPresets.MASTER_PASSWORD)
                             .use { generated ->
                                 generated.secret.useChars { chars ->
+                                    generatedNewPasswordPreview?.close()
+                                    generatedNewPasswordPreview = SecretChars.adopt(chars.copyOf())
                                     newPasswordState.replaceFromCharArray(chars)
                                     confirmPasswordState.replaceFromCharArray(chars)
+                                    confirmedRecordedOffline = false
                                 }
                             }
                     },
@@ -792,6 +884,52 @@ private fun ChangeMasterCredentialsDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Generate 7-Word Diceware Master Password")
+                }
+
+                val passwordPreview = generatedNewPasswordPreview
+                if (passwordPreview != null && !passwordPreview.isDestroyed) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Generated Master Password (Record Offline)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                IconButton(
+                                    onClick = {
+                                        container.secureClipboard.copySecret(
+                                            label = "New Master Password",
+                                            secret = passwordPreview
+                                        )
+                                    },
+                                    enabled = !isUpdating
+                                ) {
+                                    Icon(
+                                        imageVector = DeadboltIcons.ContentCopy,
+                                        contentDescription = "Copy generated master password"
+                                    )
+                                }
+                            }
+                            ColorCodedSecretText(
+                                secret = passwordPreview,
+                                revealed = true,
+                                separator = '-',
+                                style = DeadboltTypography.secretMonospace
+                            )
+                        }
+                    }
                 }
 
                 PasswordStrengthMeter(report = strengthReport)
@@ -818,6 +956,60 @@ private fun ChangeMasterCredentialsDialog(
                     )
                 }
 
+                val hasHiddenFactors = !showAdvancedFactors && (
+                    currentSecretKeyState.text.isNotEmpty() ||
+                        currentKeyFileBytes != null ||
+                        newSecretKeyState.text.isNotEmpty() ||
+                        newKeyFileBytes != null
+                    )
+                if (hasHiddenFactors) {
+                    val activeSummary = buildList {
+                        if (currentSecretKeyState.text.isNotEmpty()) add("Current Secret Key")
+                        if (currentKeyFileBytes != null) add("Current Key File (${currentKeyFileName ?: "selected"})")
+                        if (newSecretKeyState.text.isNotEmpty()) add("New Secret Key")
+                        if (newKeyFileBytes != null) add("New Key File (${newKeyFileName ?: "selected"})")
+                    }.joinToString(" \u2022 ")
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Active: $activeSummary",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    currentSecretKeyState.wipeAndClear()
+                                    currentKeyFileBytes?.close()
+                                    currentKeyFileBytes = null
+                                    currentKeyFileName = null
+                                    newSecretKeyState.wipeAndClear()
+                                    generatedNewSecretKeyPreview?.close()
+                                    generatedNewSecretKeyPreview = null
+                                    kitExportStatus = null
+                                    newKeyFileBytes?.close()
+                                    newKeyFileBytes = null
+                                    newKeyFileName = null
+                                    if (generatedNewPasswordPreview == null) {
+                                        confirmedRecordedOffline = false
+                                    }
+                                },
+                                enabled = !isUpdating
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                }
+
                 if (showAdvancedFactors) {
                     SecretPasswordField(
                         state = currentSecretKeyState,
@@ -825,25 +1017,43 @@ private fun ChangeMasterCredentialsDialog(
                         enabled = !isUpdating,
                         wipeOnDispose = false
                     )
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                when (val res = container.sessionManager.pickKeyFileViaSaf()) {
-                                    is KeyFileImportResult.Success -> {
-                                        currentKeyFileBytes?.close()
-                                        currentKeyFileBytes = res.keyFileBytes
-                                        currentKeyFileName = res.displayName
-                                    }
-                                    is KeyFileImportResult.Error -> errorMessage = res.message
-                                    is KeyFileImportResult.FileTooLarge -> errorMessage = "Key file too large."
-                                    KeyFileImportResult.Cancelled -> Unit
-                                }
-                            }
-                        },
-                        enabled = !isUpdating,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(currentKeyFileName ?: "Select Current Key File (Optional)")
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    when (val res = container.sessionManager.pickKeyFileViaSaf()) {
+                                        is KeyFileImportResult.Success -> {
+                                            currentKeyFileBytes?.close()
+                                            currentKeyFileBytes = res.keyFileBytes
+                                            currentKeyFileName = res.displayName
+                                        }
+                                        is KeyFileImportResult.Error -> errorMessage = res.message
+                                        is KeyFileImportResult.FileTooLarge -> errorMessage = "Key file too large."
+                                        KeyFileImportResult.Cancelled -> Unit
+                                    }
+                                }
+                            },
+                            enabled = !isUpdating,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(currentKeyFileName ?: "Select Current Key File (Optional)")
+                        }
+                        if (currentKeyFileBytes != null) {
+                            TextButton(
+                                onClick = {
+                                    currentKeyFileBytes?.close()
+                                    currentKeyFileBytes = null
+                                    currentKeyFileName = null
+                                },
+                                enabled = !isUpdating
+                            ) {
+                                Text("Clear")
+                            }
+                        }
                     }
 
                     HorizontalDivider()
@@ -857,11 +1067,14 @@ private fun ChangeMasterCredentialsDialog(
                     OutlinedButton(
                         onClick = {
                             SecretKey128.generate().use { raw ->
-                                SecretKey128.format(raw).use { formatted ->
-                                    formatted.useChars { chars ->
-                                        newSecretKeyState.replaceFromCharArray(chars)
-                                    }
+                                val formatted = SecretKey128.format(raw)
+                                generatedNewSecretKeyPreview?.close()
+                                generatedNewSecretKeyPreview = formatted
+                                formatted.useChars { chars ->
+                                    newSecretKeyState.replaceFromCharArray(chars)
                                 }
+                                confirmedRecordedOffline = false
+                                kitExportStatus = null
                             }
                         },
                         enabled = !isUpdating,
@@ -869,25 +1082,156 @@ private fun ChangeMasterCredentialsDialog(
                     ) {
                         Text("Generate Fresh 128-bit Secret Key")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                when (val res = container.sessionManager.pickKeyFileViaSaf()) {
-                                    is KeyFileImportResult.Success -> {
-                                        newKeyFileBytes?.close()
-                                        newKeyFileBytes = res.keyFileBytes
-                                        newKeyFileName = res.displayName
-                                    }
-                                    is KeyFileImportResult.Error -> errorMessage = res.message
-                                    is KeyFileImportResult.FileTooLarge -> errorMessage = "Key file too large."
-                                    KeyFileImportResult.Cancelled -> Unit
-                                }
-                            }
-                        },
-                        enabled = !isUpdating,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(newKeyFileName ?: "Select New Key File (Optional)")
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    when (val res = container.sessionManager.pickKeyFileViaSaf()) {
+                                        is KeyFileImportResult.Success -> {
+                                            newKeyFileBytes?.close()
+                                            newKeyFileBytes = res.keyFileBytes
+                                            newKeyFileName = res.displayName
+                                        }
+                                        is KeyFileImportResult.Error -> errorMessage = res.message
+                                        is KeyFileImportResult.FileTooLarge -> errorMessage = "Key file too large."
+                                        KeyFileImportResult.Cancelled -> Unit
+                                    }
+                                }
+                            },
+                            enabled = !isUpdating,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(newKeyFileName ?: "Select New Key File (Optional)")
+                        }
+                        if (newKeyFileBytes != null) {
+                            TextButton(
+                                onClick = {
+                                    newKeyFileBytes?.close()
+                                    newKeyFileBytes = null
+                                    newKeyFileName = null
+                                },
+                                enabled = !isUpdating
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                }
+
+                val secretKeyPreview = generatedNewSecretKeyPreview
+                if (secretKeyPreview != null && !secretKeyPreview.isDestroyed) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Generated 128-bit Secret Key (Required on Future Unlocks)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        container.secureClipboard.copySecret(
+                                            label = "New 128-bit Secret Key",
+                                            secret = secretKeyPreview
+                                        )
+                                    },
+                                    enabled = !isUpdating
+                                ) {
+                                    Icon(
+                                        imageVector = DeadboltIcons.ContentCopy,
+                                        contentDescription = "Copy generated secret key"
+                                    )
+                                }
+                            }
+                            ColorCodedSecretText(
+                                secret = secretKeyPreview,
+                                revealed = true,
+                                separator = '-',
+                                style = DeadboltTypography.secretMonospace
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (isExportingKit || isUpdating) return@OutlinedButton
+                                    isExportingKit = true
+                                    kitExportStatus = null
+                                    scope.launch {
+                                        var copyForPdf: SecretChars? = null
+                                        try {
+                                            copyForPdf = SecretChars.adopt(secretKeyPreview.copyChars())
+                                            val res = container.sessionManager.exportEmergencyKitPdf(
+                                                secretKeyToInclude = copyForPdf
+                                            )
+                                            copyForPdf = null
+                                            kitExportStatus = when (res) {
+                                                is DocumentExportResult.Success ->
+                                                    "Emergency Kit saved: ${res.displayName}"
+                                                DocumentExportResult.Cancelled ->
+                                                    "Emergency Kit export cancelled."
+                                                is DocumentExportResult.Error ->
+                                                    res.message
+                                            }
+                                        } finally {
+                                            copyForPdf?.close()
+                                            isExportingKit = false
+                                        }
+                                    }
+                                },
+                                enabled = !isExportingKit && !isUpdating,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = DeadboltIcons.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isExportingKit) "Exporting PDF..." else "Export Emergency Kit PDF")
+                            }
+                            if (kitExportStatus != null) {
+                                Text(
+                                    text = kitExportStatus.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (requiresOfflineConfirmation) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isUpdating) {
+                                confirmedRecordedOffline = !confirmedRecordedOffline
+                            }
+                    ) {
+                        Checkbox(
+                            checked = confirmedRecordedOffline,
+                            onCheckedChange = { confirmedRecordedOffline = it },
+                            enabled = !isUpdating
+                        )
+                        Text(
+                            text = "I have recorded these credentials offline",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
 
@@ -929,9 +1273,18 @@ private fun ChangeMasterCredentialsDialog(
                     horizontalArrangement = Arrangement.End,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TextButton(onClick = onDismiss, enabled = !isUpdating) { Text("Cancel") }
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isUpdating && !isExportingKit
+                    ) {
+                        Text("Cancel")
+                    }
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = ::submitChange, enabled = !isUpdating) {
+                    Button(
+                        onClick = ::submitChange,
+                        enabled = !isUpdating && !isExportingKit &&
+                            (!requiresOfflineConfirmation || confirmedRecordedOffline)
+                    ) {
                         if (isUpdating) {
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))

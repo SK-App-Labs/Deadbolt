@@ -55,6 +55,21 @@ fun TextFieldState.contentEqualsSecret(other: TextFieldState): Boolean {
     }
 }
 
+/**
+ * Constant-time comparison between a [CharSequence] (e.g., `TextFieldState.text`) and a [SecretChars]
+ * without allocating immutable [String]s.
+ */
+fun CharSequence.contentEqualsSecretChars(other: SecretChars): Boolean {
+    if (other.isDestroyed || length != other.size) return false
+    return other.useChars { chars ->
+        var diff = 0
+        for (i in chars.indices) {
+            diff = diff or (this[i].code xor chars[i].code)
+        }
+        diff == 0
+    }
+}
+
 private class CharArraySequence(
     private val chars: CharArray,
     private val start: Int = 0,

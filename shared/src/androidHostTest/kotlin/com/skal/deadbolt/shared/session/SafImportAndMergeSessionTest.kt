@@ -123,7 +123,19 @@ class SafImportAndMergeSessionTest {
             assertFalse(managerA.state.value.toString().contains("BankPass-Remote-Newer!"))
             assertFalse(managerA.state.value.toString().contains("VpnSecret#99"))
 
-            // 5. Apply merge resolving conflict with KEEP_NEWER_ARCHIVE_OLDER
+            // 5. Failed applyPendingMerge preserves pendingImport so UI dialog displays mergeError;
+            //    retrying once storage recovers succeeds and wipes pendingImport
+            harnessA.storage.getVaultByteStore().failNextWrite = true
+            val failedMerge = managerA.applyPendingMerge(
+                resolutions = mapOf(sharedEntryId to ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER)
+            )
+            assertTrue(failedMerge.isFailure)
+            assertTrue(managerA.hasPendingImportSecrets())
+            assertIs<PendingImportUiState.ReadyToMerge>(
+                assertIs<VaultSessionState.Unlocked>(managerA.state.value).pendingImport
+            )
+
+            // 6. Apply merge resolving conflict with KEEP_NEWER_ARCHIVE_OLDER
             val mergeSummary = managerA.applyPendingMerge(
                 resolutions = mapOf(sharedEntryId to ConflictResolution.KEEP_NEWER_ARCHIVE_OLDER)
             ).getOrThrow()

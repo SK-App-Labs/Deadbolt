@@ -202,7 +202,8 @@ fun PendingImportMergeHost(
                 },
                 onMerged = { summary ->
                     onShowMessage(formatMergeSummaryMessage(summary))
-                }
+                },
+                onShowMessage = onShowMessage
             )
         }
     }
@@ -236,53 +237,63 @@ private fun RemoteBackupUnlockDialog(
     fun submitDecrypt() {
         if (isDecrypting) return
         errorMessage = null
-
-        val passwordSecret = if (passwordState.text.isNotEmpty()) {
-            passwordState.extractSecretChars(clearAfter = false)
-        } else {
-            null
-        }
-        val parsedSecretKey = if (secretKeyState.text.isNotEmpty()) {
-            val rawChars = secretKeyState.extractSecretChars(clearAfter = false)
-            try {
-                SecretKey128.parse(rawChars)
-            } catch (e: IllegalArgumentException) {
-                passwordSecret?.close()
-                errorMessage = e.message ?: "Invalid Secret Key format."
-                return
-            } finally {
-                rawChars.close()
-            }
-        } else {
-            null
-        }
-        val keyFileCopy = keyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
-
         isDecrypting = true
+
         scope.launch {
-            val result = container.sessionManager.previewPendingBackupCredentials(
-                masterPassword = passwordSecret,
-                secretKey128 = parsedSecretKey,
-                keyFileBytes = keyFileCopy
-            )
-            isDecrypting = false
-            when (result) {
-                is ImportPreviewResult.Ready -> {
-                    passwordState.wipeAndClear()
-                    secretKeyState.wipeAndClear()
+            var passwordSecret = if (passwordState.text.isNotEmpty()) {
+                passwordState.extractSecretChars(clearAfter = false)
+            } else {
+                null
+            }
+            var parsedSecretKey: SecretBytes? = null
+            var keyFileCopy: SecretBytes? = null
+            try {
+                if (secretKeyState.text.isNotEmpty()) {
+                    val rawChars = secretKeyState.extractSecretChars(clearAfter = false)
+                    try {
+                        parsedSecretKey = SecretKey128.parse(rawChars)
+                    } catch (e: IllegalArgumentException) {
+                        errorMessage = e.message ?: "Invalid Secret Key format."
+                        return@launch
+                    } finally {
+                        rawChars.close()
+                    }
                 }
-                ImportPreviewResult.WrongCredentials -> {
-                    errorMessage = "Incorrect credentials for this backup file. Try again."
+                keyFileCopy = keyFileBytes?.let { SecretBytes.adopt(it.copyBytes()) }
+
+                val result = container.sessionManager.previewPendingBackupCredentials(
+                    masterPassword = passwordSecret,
+                    secretKey128 = parsedSecretKey,
+                    keyFileBytes = keyFileCopy
+                )
+                // Ownership transferred to previewPendingBackupCredentials, which closes them in finally.
+                passwordSecret = null
+                parsedSecretKey = null
+                keyFileCopy = null
+
+                when (result) {
+                    is ImportPreviewResult.Ready -> {
+                        passwordState.wipeAndClear()
+                        secretKeyState.wipeAndClear()
+                    }
+                    ImportPreviewResult.WrongCredentials -> {
+                        errorMessage = "Incorrect credentials for this backup file. Try again."
+                    }
+                    is ImportPreviewResult.CorruptedVault -> {
+                        errorMessage = result.message
+                    }
+                    ImportPreviewResult.VaultLocked -> {
+                        errorMessage = "Vault locked."
+                    }
+                    is ImportPreviewResult.UnexpectedError -> {
+                        errorMessage = result.message
+                    }
                 }
-                is ImportPreviewResult.CorruptedVault -> {
-                    errorMessage = result.message
-                }
-                ImportPreviewResult.VaultLocked -> {
-                    errorMessage = "Vault locked."
-                }
-                is ImportPreviewResult.UnexpectedError -> {
-                    errorMessage = result.message
-                }
+            } finally {
+                passwordSecret?.close()
+                parsedSecretKey?.close()
+                keyFileCopy?.close()
+                isDecrypting = false
             }
         }
     }
@@ -328,6 +339,44 @@ private fun RemoteBackupUnlockDialog(
                     enabled = !isDecrypting
                 ) {
                     Text(if (showAdvancedFactors) "Hide Secret Key / Key File" else "Use Secret Key or Key File")
+                }
+
+                val hasHiddenFactors = !showAdvancedFactors &&
+                    (secretKeyState.text.isNotEmpty() || keyFileBytes != null)
+                if (hasHiddenFactors) {
+                    val activeSummary = buildList {
+                        if (secretKeyState.text.isNotEmpty()) add("128-bit Secret Key")
+                        if (keyFileBytes != null) add("Key File (${keyFileName ?: "selected"})")
+                    }.joinToString(" + ")
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Active: $activeSummary",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    secretKeyState.wipeAndClear()
+                                    keyFileBytes?.close()
+                                    keyFileBytes = null
+                                    keyFileName = null
+                                },
+                                enabled = !isDecrypting
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
                 }
 
                 if (showAdvancedFactors) {
@@ -413,7 +462,8 @@ private fun VaultDiffMergeDialog(
     container: DeadboltAppContainer,
     state: PendingImportUiState.ReadyToMerge,
     onCancel: () -> Unit,
-    onMerged: (MergeSummary) -> Unit
+    onMerged: (MergeSummary) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val diff: VaultDiffSummary = state.diffSummary
@@ -570,7 +620,9 @@ private fun VaultDiffMergeDialog(
                                 res.onSuccess { summary ->
                                     onMerged(summary)
                                 }.onFailure { err ->
-                                    mergeError = err.message ?: "Merge failed."
+                                    val msg = err.message ?: "Merge failed."
+                                    mergeError = msg
+                                    onShowMessage(msg)
                                 }
                             }
                         },

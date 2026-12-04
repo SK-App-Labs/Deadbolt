@@ -78,6 +78,14 @@ class GeneratorSessionIntegrationTest {
             // Clear generator history
             assertTrue(manager.clearGeneratorHistory().isSuccess)
             assertEquals(0, manager.listGeneratorHistory().size)
+
+            // No-op clearGeneratorHistory when already empty must NOT re-encrypt or bump revision
+            val revBeforeNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value).vaultRevision
+            val changesBeforeNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value).backupState.changesSinceLastExport
+            assertTrue(manager.clearGeneratorHistory().isSuccess)
+            val afterNoOp = assertIs<VaultSessionState.Unlocked>(manager.state.value)
+            assertEquals(revBeforeNoOp, afterNoOp.vaultRevision)
+            assertEquals(changesBeforeNoOp, afterNoOp.backupState.changesSinceLastExport)
         } finally {
             appScope.cancel()
         }
