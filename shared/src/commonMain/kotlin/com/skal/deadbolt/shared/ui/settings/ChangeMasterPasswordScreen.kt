@@ -62,6 +62,7 @@ import com.skal.deadbolt.shared.session.ChangeCredentialsResult
 import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
+import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecret
 import com.skal.deadbolt.shared.ui.components.contentEqualsSecretChars
@@ -125,6 +126,9 @@ fun ChangeMasterPasswordScreen(
         }.collectLatest { (report, matchesPreview) ->
             strengthReport = report
             if (!matchesPreview) {
+                if (generatedNewPasswordPreview != null) {
+                    confirmNewPasswordState.wipeAndClear()
+                }
                 generatedNewPasswordPreview?.close()
                 generatedNewPasswordPreview = null
                 if (generatedNewSecretKeyPreview == null) {
@@ -279,6 +283,12 @@ fun ChangeMasterPasswordScreen(
         }
     }
 
+    PlatformBackHandler(enabled = true) {
+        if (!isUpdating && !isExportingKit) {
+            onCancel()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -405,7 +415,7 @@ fun ChangeMasterPasswordScreen(
                                         generatedNewPasswordPreview?.close()
                                         generatedNewPasswordPreview = SecretChars.adopt(chars.copyOf())
                                         newPasswordState.replaceFromCharArray(chars)
-                                        confirmNewPasswordState.replaceFromCharArray(chars)
+                                        confirmNewPasswordState.wipeAndClear()
                                         confirmedRecordedOffline = false
                                     }
                                 }

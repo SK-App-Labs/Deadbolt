@@ -13,6 +13,7 @@ import platform.Foundation.NSDataWritingFileProtectionComplete
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
+import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
@@ -66,7 +67,8 @@ class IosFileAtomicByteStore(
         verifyBeforeCommit: (ByteArray) -> Unit
     ) {
         val fm = NSFileManager.defaultManager
-        val tempPath = "$filePath.tmp"
+        val tempPath = "$filePath.${NSUUID().UUIDString}.tmp"
+        val tempUrl = NSURL.fileURLWithPath(tempPath)
         var committed = false
         try {
             val nsData = if (bytes.isEmpty()) {
@@ -81,6 +83,7 @@ class IosFileAtomicByteStore(
             if (!wroteTemp) {
                 throw IllegalStateException("Failed to write temporary file atomically on iOS.")
             }
+            tempUrl.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
 
             val readBack = readBytesFromPath(tempPath)
                 ?: throw IllegalStateException("Failed to read back temporary file before commit.")
@@ -94,7 +97,6 @@ class IosFileAtomicByteStore(
             }
 
             val targetUrl = NSURL.fileURLWithPath(filePath)
-            val tempUrl = NSURL.fileURLWithPath(tempPath)
             if (fm.fileExistsAtPath(filePath)) {
                 val replaced = fm.replaceItemAtURL(
                     originalItemURL = targetUrl,

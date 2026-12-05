@@ -64,6 +64,7 @@ import com.skal.deadbolt.shared.session.VaultDiffSummary
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.components.DisplayFormatting
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
+import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
 import com.skal.deadbolt.shared.ui.components.SecureModalBottomSheet
 import com.skal.deadbolt.shared.ui.components.extractSecretChars
@@ -507,6 +508,12 @@ fun VaultDiffMergeScreen(
                 mergeError = msg
                 onShowMessage(msg)
             }
+        }
+    }
+
+    PlatformBackHandler(enabled = true) {
+        if (!isMerging) {
+            onCancel()
         }
     }
 

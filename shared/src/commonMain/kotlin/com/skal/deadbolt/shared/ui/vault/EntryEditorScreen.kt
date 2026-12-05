@@ -92,6 +92,13 @@ private class EditableCustomField(
     }
 }
 
+private data class CustomFieldSignature(
+    val id: Int,
+    val name: String,
+    val isProtected: Boolean,
+    val plainValue: String
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryEditorScreen(
@@ -134,7 +141,7 @@ fun EntryEditorScreen(
     var initialNotes by remember(entryUuid) { mutableStateOf("") }
     var initialTagsText by remember(entryUuid) { mutableStateOf("") }
     var initialCustomFieldSignatures by remember(entryUuid) {
-        mutableStateOf<List<Triple<Int, String, String>>>(emptyList())
+        mutableStateOf<List<CustomFieldSignature>>(emptyList())
     }
     var hasSecretEdits by remember(entryUuid) { mutableStateOf(false) }
     var showDiscardConfirm by remember(entryUuid) { mutableStateOf(false) }
@@ -185,7 +192,12 @@ fun EntryEditorScreen(
                         customFields.add(editable)
                     }
                     initialCustomFieldSignatures = customFields.map {
-                        Triple(it.id, it.name, if (it.isProtected) "" else it.plainValue)
+                        CustomFieldSignature(
+                            id = it.id,
+                            name = it.name,
+                            isProtected = it.isProtected,
+                            plainValue = if (it.isProtected) "" else it.plainValue
+                        )
                     }
 
                     showAdditionalDetails = (bundle.otpUri != null && !bundle.otpUri.isDestroyed && bundle.otpUri.size > 0) ||
@@ -226,8 +238,8 @@ fun EntryEditorScreen(
         }.collectLatest { fp ->
             if (baselineFingerprint == null) {
                 baselineFingerprint = fp
-            } else if (fp != baselineFingerprint) {
-                hasSecretEdits = true
+            } else {
+                hasSecretEdits = (fp != baselineFingerprint)
             }
         }
     }
@@ -239,7 +251,14 @@ fun EntryEditorScreen(
             url != initialUrl ||
             notes != initialNotes ||
             tagsText != initialTagsText ||
-            customFields.map { Triple(it.id, it.name, if (it.isProtected) "" else it.plainValue) } != initialCustomFieldSignatures ||
+            customFields.map {
+                CustomFieldSignature(
+                    id = it.id,
+                    name = it.name,
+                    isProtected = it.isProtected,
+                    plainValue = if (it.isProtected) "" else it.plainValue
+                )
+            } != initialCustomFieldSignatures ||
             hasSecretEdits ||
             (!isEditing && (passwordState.text.isNotEmpty() || otpState.text.isNotEmpty()))
         )

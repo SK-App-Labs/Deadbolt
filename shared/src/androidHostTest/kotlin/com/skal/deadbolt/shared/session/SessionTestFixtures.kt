@@ -77,6 +77,8 @@ internal class TestPrivateStorage : AppPrivateStorage {
         stores.getOrPut(filePath) { TestByteStore() }
 
     fun getVaultByteStore(): TestByteStore = stores.getOrPut(vaultFilePath) { TestByteStore() }
+
+    fun getBackupStateByteStore(): TestByteStore = stores.getOrPut(backupStatePath) { TestByteStore() }
 }
 
 internal class TestBiometricBackend : HardwareBiometricBackend {

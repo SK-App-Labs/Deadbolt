@@ -122,4 +122,88 @@ class SessionAuditRegressionTest {
             appScope.cancel()
         }
     }
+
+    @Test
+    fun biometricUnlockSucceedsWhenSystemPromptTriggersBackgroundEventDuringExemption() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val appScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        try {
+            val harness = buildTestHarness(appScope)
+            val manager = harness.container.sessionManager
+            assertTrue(
+                manager.createVault(
+                    vaultName = "BioPromptBg",
+                    masterPassword = SecretChars.wrapCopy("bio-prompt-passphrase".toCharArray()),
+                    enableBiometrics = true
+                ).isSuccess
+            )
+            manager.lockNow(LockReason.USER_MANUAL)
+
+            // Simulate Android firing ON_STOP / onAppBackgrounded while BiometricPrompt is open
+            harness.biometrics.autoLockObserver = {
+                harness.autoLock.onAppBackgrounded()
+                harness.autoLock.isSystemDialogExempt
+            }
+
+            val unlockOutcome = manager.unlockWithBiometrics()
+            assertEquals(UnlockOutcome.Success, unlockOutcome)
+            assertTrue(harness.biometrics.wasExemptDuringLastPrompt)
+            assertFalse(
+                harness.autoLock.isInBackground,
+                "Background event during system dialog exemption must not poison isInBackground"
+            )
+            assertIs<VaultSessionState.Unlocked>(manager.state.value)
+        } finally {
+            appScope.cancel()
+        }
+    }
+
+    @Test
+    fun backupCounterFailureAfterAtomicVaultWriteDoesNotDesyncRamFromDisk() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val appScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        try {
+            val harness = buildTestHarness(appScope)
+            val manager = harness.container.sessionManager
+            assertTrue(
+                manager.createVault(
+                    vaultName = "SyncCheck",
+                    masterPassword = SecretChars.wrapCopy("sync-master-passphrase".toCharArray())
+                ).isSuccess
+            )
+
+            // Force backup state counter write to fail right after the atomic vault write commits
+            harness.storage.getBackupStateByteStore().failNextWrite = true
+
+            val createRes = manager.createEntry(
+                EntryDraft(
+                    title = "PostCommitEntry",
+                    username = "alice",
+                    password = SecretChars.wrapCopy("EntrySecret#123".toCharArray())
+                )
+            )
+            assertTrue(createRes.isSuccess, "Entry save must still succeed when backup counter write fails")
+            val createdId = createRes.getOrThrow()
+
+            val unlockedState = assertIs<VaultSessionState.Unlocked>(manager.state.value)
+            assertTrue(
+                unlockedState.vaultSnapshot.entries.any { it.uuid == createdId },
+                "RAM snapshot must include the newly committed entry"
+            )
+
+            // Re-unlock from disk and confirm the entry is also persisted on disk (no RAM/disk desync)
+            manager.lockNow(LockReason.USER_MANUAL)
+            val unlockOutcome = manager.unlockWithCredentials(
+                masterPassword = SecretChars.wrapCopy("sync-master-passphrase".toCharArray())
+            )
+            assertEquals(UnlockOutcome.Success, unlockOutcome)
+            val reloadedState = assertIs<VaultSessionState.Unlocked>(manager.state.value)
+            assertTrue(
+                reloadedState.vaultSnapshot.entries.any { it.uuid == createdId },
+                "Disk vault must match RAM state and contain the committed entry"
+            )
+        } finally {
+            appScope.cancel()
+        }
+    }
 }

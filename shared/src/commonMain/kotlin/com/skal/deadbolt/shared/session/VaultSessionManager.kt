@@ -42,6 +42,7 @@ import com.skal.deadbolt.shared.currentEpochSeconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -187,9 +188,11 @@ class VaultSessionManager(
                 }
             }
 
-            withContext(cryptoDispatcher) {
-                backupStateTracker.reset()
-                backupStateTracker.recordVaultMutation()
+            runCatching {
+                withContext(NonCancellable + cryptoDispatcher) {
+                    backupStateTracker.reset()
+                    backupStateTracker.recordVaultMutation()
+                }
             }
 
             sessionMutex.withLock {
@@ -201,7 +204,7 @@ class VaultSessionManager(
                     derivedCompositeKey = null
                     autoLockController.setVaultUnlocked(false)
                     _state.value = buildLockedState(
-                        lastLockReason = LockReason.SCREEN_OFF,
+                        lastLockReason = autoLockController.lastEpochReason ?: LockReason.BACKGROUNDED,
                         biometricInvalidatedNotice = false
                     )
                     return Result.success(Unit)
@@ -1051,8 +1054,10 @@ class VaultSessionManager(
             mergedVault = null
             vaultRevisionCounter++
             wipePendingImportLocked()
-            withContext(cryptoDispatcher) {
-                backupStateTracker.recordVaultMutation()
+            runCatching {
+                withContext(NonCancellable + cryptoDispatcher) {
+                    backupStateTracker.recordVaultMutation()
+                }
             }
             publishUnlockedLocked(mergeResult.mergedVault)
 
@@ -1154,13 +1159,14 @@ class VaultSessionManager(
                 activeCompositeKey = derivedNewKey
                 newCompositeKey = null
 
-                val oldAlias = withContext(cryptoDispatcher) {
-                    val alias = biometricBlobStore.load()?.keyAlias ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
-                    biometricBlobStore.clear()
-                    backupStateTracker.recordVaultMutation()
+                val oldAlias = withContext(NonCancellable + cryptoDispatcher) {
+                    val alias = runCatching { biometricBlobStore.load()?.keyAlias }.getOrNull()
+                        ?: BiometricPromptSpec.DEFAULT_KEY_ALIAS
+                    runCatching { biometricBlobStore.clear() }
+                    runCatching { backupStateTracker.recordVaultMutation() }
                     alias
                 }
-                biometricManager.deleteHardwareKey(oldAlias)
+                runCatching { biometricManager.deleteHardwareKey(oldAlias) }
                 activeHardwareTier = null
 
                 vaultRevisionCounter++
@@ -1376,13 +1382,17 @@ class VaultSessionManager(
                         codec.verifyContainerIntegrity(written, creds)
                     }
                 }
-                backupStateTracker.recordVaultMutation()
                 nextVault
             }
             currentVault.close()
             activeVault = mutated
             updatedVault = null
             vaultRevisionCounter++
+            runCatching {
+                withContext(NonCancellable + cryptoDispatcher) {
+                    backupStateTracker.recordVaultMutation()
+                }
+            }
             publishUnlockedLocked(mutated)
             Result.success(Unit)
         } catch (t: Throwable) {
@@ -1394,6 +1404,7 @@ class VaultSessionManager(
     private fun isUnlockAbortedByLifecycle(startEpoch: Long): Boolean =
         autoLockController.securityEpoch != startEpoch ||
             (autoLockController.config.lockOnBackground &&
+                autoLockController.config.backgroundGraceSeconds <= 0 &&
                 autoLockController.isInBackground &&
                 !autoLockController.isSystemDialogExempt)
 

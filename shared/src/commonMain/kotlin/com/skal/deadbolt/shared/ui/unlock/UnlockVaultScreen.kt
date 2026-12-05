@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +48,7 @@ import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.UnlockOutcome
 import com.skal.deadbolt.shared.session.VaultSessionState
+import com.skal.deadbolt.shared.ui.components.DeadboltEmblem
 import com.skal.deadbolt.shared.ui.components.DisplayFormatting
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.SecretPasswordField
@@ -186,20 +186,10 @@ fun UnlockVaultScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = DeadboltIcons.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+                DeadboltEmblem(
+                    size = 56.dp,
+                    boltOffsetX = if (isUnlocking) -2.2f else 0f
+                )
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

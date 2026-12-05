@@ -29,7 +29,9 @@ class AndroidActivityHost {
 
     fun attach(activity: FragmentActivity) {
         activityRef = WeakReference(activity)
-        safLauncher = activity.registerForActivityResult(
+        safLauncher?.unregister()
+        safLauncher = activity.activityResultRegistry.register(
+            SAF_REGISTRY_KEY,
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
             val cont = pendingContinuation
@@ -43,12 +45,17 @@ class AndroidActivityHost {
     fun detach(activity: FragmentActivity) {
         if (activityRef?.get() === activity) {
             activityRef = null
+            safLauncher?.unregister()
             safLauncher = null
             if (!activity.isChangingConfigurations) {
                 pendingContinuation?.cancel()
                 pendingContinuation = null
             }
         }
+    }
+
+    companion object {
+        private const val SAF_REGISTRY_KEY = "deadbolt_saf_picker"
     }
 
     fun currentActivity(): FragmentActivity? {

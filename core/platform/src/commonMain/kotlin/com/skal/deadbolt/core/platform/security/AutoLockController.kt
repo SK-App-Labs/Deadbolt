@@ -62,6 +62,9 @@ class AutoLockController(
     @Volatile
     private var _isInBackground: Boolean = false
 
+    @Volatile
+    private var _lastEpochReason: LockReason? = null
+
     private var idleJob: Job? = null
     private var backgroundGraceJob: Job? = null
 
@@ -77,6 +80,9 @@ class AutoLockController(
 
     val isInBackground: Boolean
         get() = _isInBackground
+
+    val lastEpochReason: LockReason?
+        get() = _lastEpochReason
 
     fun updateConfig(newConfig: AutoLockConfig) {
         config = newConfig
@@ -102,23 +108,31 @@ class AutoLockController(
     }
 
     fun onAppBackgrounded() {
+        // System overlays (SAF picker, BiometricPrompt) must NOT mark the app as backgrounded.
+        // Screen-off still bypasses this exemption via onScreenOff().
+        if (systemDialogExemptionDepth > 0) return
         _isInBackground = true
         if (!config.lockOnBackground) return
-        if (systemDialogExemptionDepth > 0) return
 
         val grace = config.backgroundGraceSeconds
         if (grace <= 0) {
-            _securityEpoch++
             if (vaultUnlocked) {
                 lockNow(LockReason.BACKGROUNDED)
+            } else {
+                _lastEpochReason = LockReason.BACKGROUNDED
+                _securityEpoch++
             }
         } else {
-            if (!vaultUnlocked) return
             backgroundGraceJob?.cancel()
             backgroundGraceJob = scope.launch {
                 delay(grace * 1_000L)
-                if (vaultUnlocked && systemDialogExemptionDepth == 0) {
-                    lockNow(LockReason.BACKGROUNDED)
+                if (systemDialogExemptionDepth == 0 && _isInBackground) {
+                    if (vaultUnlocked) {
+                        lockNow(LockReason.BACKGROUNDED)
+                    } else {
+                        _lastEpochReason = LockReason.BACKGROUNDED
+                        _securityEpoch++
+                    }
                 }
             }
         }
@@ -136,13 +150,16 @@ class AutoLockController(
     fun onScreenOff() {
         if (!config.lockOnScreenOff) return
         // Screen-off ALWAYS bumps epoch & overrides system dialog exemptions, even during in-flight unlock!
-        _securityEpoch++
         if (vaultUnlocked) {
             lockNow(LockReason.SCREEN_OFF)
+        } else {
+            _lastEpochReason = LockReason.SCREEN_OFF
+            _securityEpoch++
         }
     }
 
     fun lockNow(reason: LockReason) {
+        _lastEpochReason = reason
         _securityEpoch++
         val wasUnlocked = vaultUnlocked
         vaultUnlocked = false

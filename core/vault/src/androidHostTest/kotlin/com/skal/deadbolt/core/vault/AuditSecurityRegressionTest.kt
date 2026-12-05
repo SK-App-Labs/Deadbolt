@@ -14,6 +14,7 @@ import com.skal.deadbolt.core.vault.kdbx.KdbxCompression
 import com.skal.deadbolt.core.vault.kdbx.KdbxConstants
 import com.skal.deadbolt.core.vault.kdbx.KdbxWriteOptions
 import com.skal.deadbolt.core.vault.kdbx.KdbxXmlMapper
+import com.skal.deadbolt.core.vault.kdbx.KeyFileParser
 import com.skal.deadbolt.core.vault.kdbx.VariantDictionary
 import com.skal.deadbolt.core.vault.kdbx.VaultCredentials
 import com.skal.deadbolt.core.vault.merge.VaultMerger
@@ -198,6 +199,154 @@ class AuditSecurityRegressionTest {
         } finally {
             local.close()
             remote.close()
+        }
+    }
+
+    @Test
+    fun generatorHistoryDoesNotShiftRootInnerStreamKeystreamForKeePassXcInterop() {
+        val entryId = VaultUuid.random()
+        val entryPassword = "RootEntrySecret#42"
+        val base = Vault.createEmpty("InteropVault", nowEpochSeconds = 1_750_000_000L)
+        val entry = VaultEntry(
+            uuid = entryId,
+            times = VaultTimes.now(1_750_000_000L),
+            title = "InteropEntry",
+            username = "user@example.com",
+            password = SecretChars.wrapCopy(entryPassword.toCharArray()),
+            category = EntryCategory.LOGIN
+        )
+        val withEntry = VaultMutator.addEntry(base, entry, nowEpochSeconds = 1_750_000_000L)
+        base.close()
+        entry.close()
+
+        val rec = GeneratorHistoryRecord(
+            id = VaultUuid.random(),
+            createdAtEpochSeconds = 1_750_000_100L,
+            secret = SecretChars.wrapCopy("HistoryItem#99".toCharArray()),
+            mode = "RANDOM_PASSWORD",
+            entropyBits = 128.0
+        )
+        val withHist = VaultMutator.appendGeneratorHistory(withEntry, rec, nowEpochSeconds = 1_750_000_100L)
+        withEntry.close()
+        rec.close()
+
+        val streamKey = SecretBytes.wrapCopy(ByteArray(64) { (it + 11).toByte() })
+        val xmlBytes = ChaCha20InnerStream.fromStreamKey(streamKey).use { inner ->
+            KdbxXmlMapper.serialize(withHist, inner)
+        }
+        val xmlString = xmlBytes.decodeToString()
+
+        // Simulate a standard KDBX 4.1 client (KeePassXC / KeePassDX) that consumes ChaCha20
+        // keystream starting at offset 0 on <Root> and ignores <Meta><CustomData>.
+        val valueTagMatch = Regex("""<Key>Password</Key>\s*<Value Protected="True">([^<]+)</Value>""")
+            .find(xmlString)
+        assertTrue(valueTagMatch != null, "Expected protected Password element in XML")
+        val cipherBytes = VaultBase64.decode(valueTagMatch.groupValues[1])
+        val plainFromOffsetZero = ChaCha20InnerStream.fromStreamKey(streamKey).use { rootOnlyInner ->
+            rootOnlyInner.process(cipherBytes).decodeToString()
+        }
+        assertEquals(
+            entryPassword,
+            plainFromOffsetZero,
+            "Protected <Root> fields must decrypt at ChaCha20 offset 0 even when generator history is present"
+        )
+
+        // Simulate an external KDBX client re-saving the file with a new InnerRandomStreamKey while
+        // preserving <Meta><CustomData> verbatim: Deadbolt must still unlock and skip stale history.
+        val newStreamKey = SecretBytes.wrapCopy(ByteArray(64) { (it + 99).toByte() })
+        val reencryptedRootXml = run {
+            val freshRootBytes = ChaCha20InnerStream.fromStreamKey(newStreamKey).use { newInner ->
+                newInner.process(entryPassword.encodeToByteArray())
+            }
+            val newB64 = VaultBase64.encode(freshRootBytes)
+            xmlString.replace(valueTagMatch.groupValues[1], newB64)
+        }
+        val reopened = ChaCha20InnerStream.fromStreamKey(newStreamKey).use { newInner ->
+            KdbxXmlMapper.deserialize(reencryptedRootXml, newInner, emptyMap(), emptyMap())
+        }
+        try {
+            val decodedEntry = reopened.rootGroup.findEntry(entryId)
+            assertTrue(decodedEntry != null)
+            assertEquals(entryPassword, decodedEntry.password.useChars { it.concatToString() })
+            assertTrue(
+                reopened.generatorHistory.isEmpty(),
+                "Stale generator history encrypted with a different keystream must be skipped cleanly"
+            )
+        } finally {
+            reopened.close()
+            withHist.close()
+            streamKey.close()
+            newStreamKey.close()
+        }
+    }
+
+    @Test
+    fun vaultMergerSurfacesConflictInsteadOfLosingLocalEditWhenRemoteMovesToRecycleBin() {
+        val entryId = VaultUuid.random()
+        val initial = Vault.createEmpty("ConflictVault", nowEpochSeconds = 1_000L)
+        val entry = VaultEntry(
+            uuid = entryId,
+            times = VaultTimes.now(1_000L),
+            title = "Bank",
+            username = "alice",
+            password = SecretChars.wrapCopy("OldPass!".toCharArray()),
+            category = EntryCategory.LOGIN
+        )
+        val base = VaultMutator.addEntry(initial, entry, nowEpochSeconds = 1_000L)
+        initial.close()
+        entry.close()
+
+        // Local edits password at t=2_000
+        val local = VaultMutator.updateEntry(base, entryId, nowEpochSeconds = 2_000L) { copy ->
+            copy.deepCopy(password = SecretChars.wrapCopy("LocalUpdatedPass!".toCharArray()))
+        }
+        // Remote moves entry to Recycle Bin at t=3_000 without editing fields
+        val remote = VaultMutator.moveToRecycleBin(base, entryId, nowEpochSeconds = 3_000L)
+        base.close()
+
+        try {
+            val diff = VaultMerger.diff(local, remote)
+            assertFalse(
+                entryId in diff.fastForwardUpdates,
+                "Moving a locally modified entry to Recycle Bin must not silently fast-forward"
+            )
+            val conflict = diff.conflicts.firstOrNull { it.uuid == entryId }
+            assertTrue(conflict != null, "Expected EntryConflict when remote moved locally edited entry")
+            assertTrue("Location" in conflict.changedFields)
+        } finally {
+            local.close()
+            remote.close()
+        }
+    }
+
+    @Test
+    fun xmlKeyFileParserSkipsCommentsContainingFakeDataTag() {
+        val rawKey = ByteArray(32) { (it * 3 + 5).toByte() }
+        val shaPrefixHex = platformDigestProvider().sha256(rawKey)
+            .take(4)
+            .joinToString("") { byte ->
+                val v = byte.toInt() and 0xFF
+                v.toString(16).padStart(2, '0').uppercase()
+            }
+        val keyHex = rawKey.joinToString("") { byte ->
+            val v = byte.toInt() and 0xFF
+            v.toString(16).padStart(2, '0').uppercase()
+        }
+        val xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!-- <Key><Data>00000000000000000000000000000000</Data></Key> -->
+            <KeyFile>
+                <Meta>
+                    <Version>2.0</Version>
+                </Meta>
+                <Key>
+                    <Data Hash="$shaPrefixHex">$keyHex</Data>
+                </Key>
+            </KeyFile>
+        """.trimIndent().encodeToByteArray()
+
+        KeyFileParser.parseToKeyHash32(xml).use { parsed ->
+            assertTrue(parsed.useBytes { it.contentEquals(rawKey) })
         }
     }
 

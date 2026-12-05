@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +60,7 @@ import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
+import com.skal.deadbolt.shared.ui.components.DeadboltEmblem
 import com.skal.deadbolt.shared.ui.components.DeadboltTextField
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
@@ -241,20 +241,7 @@ fun CreateVaultScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = DeadboltIcons.Shield,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+                DeadboltEmblem(size = 56.dp)
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

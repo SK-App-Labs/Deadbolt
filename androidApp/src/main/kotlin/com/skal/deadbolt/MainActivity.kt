@@ -3,6 +3,7 @@ package com.skal.deadbolt
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import com.skal.deadbolt.shared.AndroidDeadboltHost
 
@@ -11,6 +12,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var deadboltHost: AndroidDeadboltHost
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 

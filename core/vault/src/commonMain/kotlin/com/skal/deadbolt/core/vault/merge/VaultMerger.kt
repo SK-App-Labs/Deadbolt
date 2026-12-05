@@ -173,12 +173,33 @@ object VaultMerger {
                             fastForwardUpdates.add(uuid)
                         }
                         localHasRemoteAncestor -> {
-                            // Remote's exact version is already archived in local's history,
-                            // unless remote moved the entry to/from Recycle Bin more recently.
+                            // Local has strictly newer content edits than remote.
+                            // If remote concurrently moved the entry to/from Recycle Bin more recently,
+                            // surface a conflict instead of fast-forwarding so local edits are NEVER lost.
                             if (locationDiffers &&
                                 remoteEntry.times.locationChanged > localEntry.times.locationChanged
                             ) {
-                                fastForwardUpdates.add(uuid)
+                                val alreadyDuplicated = existingConflictCopiesByOrigin[uuid.toHexString()]
+                                    ?.any { copy -> conflictCopyMatchesRemote(local, copy, remote, remoteEntry) } == true
+                                if (!alreadyDuplicated) {
+                                    val fields = computeChangedFields(local, localEntry, remote, remoteEntry) + "Location"
+                                    conflicts.add(
+                                        EntryConflict(
+                                            uuid = uuid,
+                                            localTitle = localEntry.title,
+                                            remoteTitle = remoteEntry.title,
+                                            localLastModified = maxOf(
+                                                localEntry.times.lastModificationTime,
+                                                localEntry.times.locationChanged
+                                            ),
+                                            remoteLastModified = maxOf(
+                                                remoteEntry.times.lastModificationTime,
+                                                remoteEntry.times.locationChanged
+                                            ),
+                                            changedFields = fields
+                                        )
+                                    )
+                                }
                             }
                         }
                         else -> {

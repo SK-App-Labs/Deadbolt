@@ -50,24 +50,27 @@ object KeyFileParser {
         val secretXmlChars = Utf8SecretDecoder.decodeToSecretChars(rawBytes)
         return secretXmlChars.use {
             secretXmlChars.useChars { xmlChars ->
+                if (containsAsciiIgnoreCase(xmlChars, "<!DOCTYPE") ||
+                    containsAsciiIgnoreCase(xmlChars, "<!ENTITY")
+                ) {
+                    throw VaultFormatException("XML key file must not contain DOCTYPE or ENTITY declarations.")
+                }
+
                 val dataBounds = findDataElementContentBounds(xmlChars)
-                val dataSlice: CharArray
-                val sanitizedXml: String
-                if (dataBounds != null) {
-                    val (start, end) = dataBounds
-                    dataSlice = extractDataSlice(xmlChars, start, end)
+                    ?: throw VaultFormatException("XML key file is missing <Key><Data>.")
+
+                val (start, end) = dataBounds
+                val dataSlice = extractDataSlice(xmlChars, start, end)
+                val sanitizedXml: String = run {
                     val sanitizedChars = xmlChars.copyOf()
                     try {
                         for (i in start until end) {
                             sanitizedChars[i] = ' '
                         }
-                        sanitizedXml = sanitizedChars.concatToString()
+                        sanitizedChars.concatToString()
                     } finally {
                         sanitizedChars.fill('\u0000')
                     }
-                } else {
-                    dataSlice = CharArray(0)
-                    sanitizedXml = xmlChars.concatToString()
                 }
 
                 try {
@@ -92,12 +95,15 @@ object KeyFileParser {
                                 val hashChars = expectedHashAttr.toCharArray()
                                 val expectedPrefix = try {
                                     decodeHexChars(hashChars)
+                                } catch (t: Throwable) {
+                                    keyBytes.fill(0)
+                                    throw t
                                 } finally {
                                     hashChars.fill('\u0000')
                                 }
                                 val fullSha = digestProvider.sha256(keyBytes)
+                                val actualPrefix = fullSha.copyOf(expectedPrefix.size.coerceAtMost(fullSha.size))
                                 try {
-                                    val actualPrefix = fullSha.copyOf(expectedPrefix.size)
                                     if (expectedPrefix.size != 4 ||
                                         !ConstantTime.constantTimeEquals(actualPrefix, expectedPrefix)
                                     ) {
@@ -106,6 +112,8 @@ object KeyFileParser {
                                     }
                                 } finally {
                                     fullSha.fill(0)
+                                    actualPrefix.fill(0)
+                                    expectedPrefix.fill(0)
                                 }
                             }
                             keyBytes
@@ -168,19 +176,33 @@ object KeyFileParser {
 
     /**
      * Locates the character range `(contentStart, contentEnd)` inside `<Data ...>...</Data>`
-     * so the sensitive payload can be redacted before XML DOM parsing and decoded via `CharArray`.
+     * while skipping XML comments (`<!-- ... -->`) and processing instructions (`<? ... ?>`).
      */
     private fun findDataElementContentBounds(chars: CharArray): Pair<Int, Int>? {
         val openTag = "<Data"
-        val closeTag = "</Data>"
         var i = 0
-        while (i <= chars.size - openTag.length) {
+        while (i < chars.size) {
+            if (matchesAt(chars, i, "<!--")) {
+                i += 4
+                while (i <= chars.size - 3 && !matchesAt(chars, i, "-->")) {
+                    i++
+                }
+                i += 3
+                continue
+            }
+            if (matchesAt(chars, i, "<?")) {
+                i += 2
+                while (i <= chars.size - 2 && !matchesAt(chars, i, "?>")) {
+                    i++
+                }
+                i += 2
+                continue
+            }
             if (matchesAt(chars, i, openTag)) {
                 val afterTag = i + openTag.length
                 if (afterTag < chars.size &&
-                    (chars[afterTag] == '>' || chars[afterTag].isWhitespace())
+                    (chars[afterTag] == '>' || chars[afterTag].isWhitespace() || chars[afterTag] == '/')
                 ) {
-                    // Find closing '>' of the <Data ...> start tag (skipping quoted attributes)
                     var j = afterTag
                     var quote: Char? = null
                     while (j < chars.size) {
@@ -202,9 +224,13 @@ object KeyFileParser {
                     if (j >= chars.size) return null
                     val contentStart = j + 1
                     var k = contentStart
-                    while (k <= chars.size - closeTag.length) {
-                        if (matchesAt(chars, k, closeTag)) {
-                            return contentStart to k
+                    while (k <= chars.size - 7) {
+                        if (matchesAt(chars, k, "</Data")) {
+                            var m = k + 6
+                            while (m < chars.size && chars[m].isWhitespace()) m++
+                            if (m < chars.size && chars[m] == '>') {
+                                return contentStart to k
+                            }
                         }
                         k++
                     }
@@ -214,6 +240,19 @@ object KeyFileParser {
             i++
         }
         return null
+    }
+
+    private fun containsAsciiIgnoreCase(chars: CharArray, target: String): Boolean {
+        if (target.isEmpty() || chars.size < target.length) return false
+        outer@ for (i in 0..chars.size - target.length) {
+            for (j in target.indices) {
+                if (!chars[i + j].equals(target[j], ignoreCase = true)) {
+                    continue@outer
+                }
+            }
+            return true
+        }
+        return false
     }
 
     private fun extractDataSlice(chars: CharArray, start: Int, end: Int): CharArray {

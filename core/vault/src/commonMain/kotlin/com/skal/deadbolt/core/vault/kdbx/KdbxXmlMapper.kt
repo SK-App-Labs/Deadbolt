@@ -1,6 +1,8 @@
 package com.skal.deadbolt.core.vault.kdbx
 
+import com.skal.deadbolt.core.crypto.memory.ConstantTime
 import com.skal.deadbolt.core.crypto.memory.SecretChars
+import com.skal.deadbolt.core.crypto.primitives.platformDigestProvider
 import com.skal.deadbolt.core.vault.VaultCorruptionException
 import com.skal.deadbolt.core.vault.VaultFormatException
 import com.skal.deadbolt.core.vault.codec.StrictXmlCodec
@@ -70,6 +72,25 @@ internal object KdbxXmlMapper {
     ): ByteArray {
         vault.ensureOpen()
 
+        // KDBX 4.1 INTEROP INVARIANT:
+        // Serialize <Root> BEFORE encrypting Deadbolt's <Meta><CustomData> generator history so
+        // ChaCha20InnerStream offsets for all standard <Value Protected="True"> fields match
+        // KeePassXC / KeePassDX byte-for-byte starting at counter 0.
+        val rootChildren = mutableListOf<XmlElement>()
+        rootChildren.add(serializeGroup(vault.rootGroup, innerStream, attachmentRefRemap))
+        if (vault.deletedObjects.isNotEmpty()) {
+            val deletedElements = vault.deletedObjects.map { del ->
+                XmlElement(
+                    name = "DeletedObject",
+                    children = listOf(
+                        XmlElement("UUID", text = del.uuid.toBase64()),
+                        XmlElement("DeletionTime", text = KdbxTimestamp.encodeKdbx4(del.deletionTimeEpochSeconds))
+                    )
+                )
+            }
+            rootChildren.add(XmlElement("DeletedObjects", children = deletedElements))
+        }
+
         val metaChildren = mutableListOf<XmlElement>()
         val meta = vault.meta
         metaChildren.add(XmlElement("Generator", text = meta.generator))
@@ -92,21 +113,6 @@ internal object KdbxXmlMapper {
             metaChildren.add(buildCustomDataElement(metaCustomData))
         }
         metaChildren.addAll(meta.preservedXmlChildren)
-
-        val rootChildren = mutableListOf<XmlElement>()
-        rootChildren.add(serializeGroup(vault.rootGroup, innerStream, attachmentRefRemap))
-        if (vault.deletedObjects.isNotEmpty()) {
-            val deletedElements = vault.deletedObjects.map { del ->
-                XmlElement(
-                    name = "DeletedObject",
-                    children = listOf(
-                        XmlElement("UUID", text = del.uuid.toBase64()),
-                        XmlElement("DeletionTime", text = KdbxTimestamp.encodeKdbx4(del.deletionTimeEpochSeconds))
-                    )
-                )
-            }
-            rootChildren.add(XmlElement("DeletedObjects", children = deletedElements))
-        }
 
         val rootElement = XmlElement(
             name = "KeePassFile",
@@ -137,66 +143,69 @@ internal object KdbxXmlMapper {
         val metaElement = root.child("Meta")
         val rawMetaCustomData = parseCustomDataElement(metaElement?.child("CustomData"))
         val generatorHistoryEncoded = rawMetaCustomData.remove(KdbxConstants.CD_GENERATOR_HISTORY)
-        val generatorHistory = if (generatorHistoryEncoded != null) {
-            decodeGeneratorHistory(generatorHistoryEncoded, innerStream)
+
+        val meta = if (metaElement != null) {
+            VaultMeta(
+                databaseName = metaElement.childText("DatabaseName") ?: "Deadbolt Vault",
+                databaseDescription = metaElement.childText("DatabaseDescription") ?: "",
+                recycleBinEnabled = parseBoolText(metaElement.childText("RecycleBinEnabled"), defaultValue = true),
+                recycleBinUuid = metaElement.childText("RecycleBinUUID")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { VaultUuid.fromBase64(it) },
+                historyMaxItems = metaElement.childText("HistoryMaxItems")?.toIntOrNull()
+                    ?: VaultMeta.DEFAULT_HISTORY_MAX_ITEMS,
+                historyMaxSizeBytes = metaElement.childText("HistoryMaxSize")?.toLongOrNull()
+                    ?: VaultMeta.DEFAULT_HISTORY_MAX_SIZE_BYTES,
+                generator = metaElement.childText("Generator") ?: VaultMeta.GENERATOR_NAME,
+                customData = rawMetaCustomData,
+                preservedXmlChildren = metaElement.children.filter { it.name !in KNOWN_META_TAGS }
+            )
         } else {
-            emptyList()
+            VaultMeta()
         }
 
-        try {
-            val meta = if (metaElement != null) {
-                VaultMeta(
-                    databaseName = metaElement.childText("DatabaseName") ?: "Deadbolt Vault",
-                    databaseDescription = metaElement.childText("DatabaseDescription") ?: "",
-                    recycleBinEnabled = parseBoolText(metaElement.childText("RecycleBinEnabled"), defaultValue = true),
-                    recycleBinUuid = metaElement.childText("RecycleBinUUID")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { VaultUuid.fromBase64(it) },
-                    historyMaxItems = metaElement.childText("HistoryMaxItems")?.toIntOrNull()
-                        ?: VaultMeta.DEFAULT_HISTORY_MAX_ITEMS,
-                    historyMaxSizeBytes = metaElement.childText("HistoryMaxSize")?.toLongOrNull()
-                        ?: VaultMeta.DEFAULT_HISTORY_MAX_SIZE_BYTES,
-                    generator = metaElement.childText("Generator") ?: VaultMeta.GENERATOR_NAME,
-                    customData = rawMetaCustomData,
-                    preservedXmlChildren = metaElement.children.filter { it.name !in KNOWN_META_TAGS }
-                )
+        val rootContainer = root.child("Root")
+            ?: throw VaultCorruptionException("KDBX XML is missing <Root> element.")
+        val rootGroupElement = rootContainer.child("Group")
+            ?: throw VaultCorruptionException("KDBX XML <Root> is missing top-level <Group> element.")
+
+        // KDBX 4.1 INTEROP INVARIANT:
+        // Deserialize <Root> first so ChaCha20InnerStream aligns with standard KDBX clients.
+        val rootGroup = deserializeGroup(rootGroupElement, innerStream)
+        val generatorHistory = try {
+            if (generatorHistoryEncoded != null) {
+                decodeGeneratorHistory(generatorHistoryEncoded, innerStream)
             } else {
-                VaultMeta()
+                emptyList()
             }
-
-            val rootContainer = root.child("Root")
-                ?: throw VaultCorruptionException("KDBX XML is missing <Root> element.")
-            val rootGroupElement = rootContainer.child("Group")
-                ?: throw VaultCorruptionException("KDBX XML <Root> is missing top-level <Group> element.")
-
-            val rootGroup = deserializeGroup(rootGroupElement, innerStream)
-
-            val deletedObjects = try {
-                rootContainer.child("DeletedObjects")
-                    ?.childrenNamed("DeletedObject")
-                    ?.mapNotNull { delEl ->
-                        val uuidText = delEl.childText("UUID")?.trim() ?: return@mapNotNull null
-                        val delTime = KdbxTimestamp.decode(delEl.childText("DeletionTime"))
-                        DeletedObject(VaultUuid.fromBase64(uuidText), delTime)
-                    }
-                    ?: emptyList()
-            } catch (t: Throwable) {
-                rootGroup.close()
-                throw t
-            }
-
-            return Vault(
-                meta = meta,
-                rootGroup = rootGroup,
-                deletedObjects = deletedObjects,
-                attachments = attachments,
-                generatorHistory = generatorHistory,
-                publicCustomData = publicCustomData
-            )
         } catch (t: Throwable) {
-            generatorHistory.forEach { it.close() }
+            rootGroup.close()
             throw t
         }
+
+        val deletedObjects = try {
+            rootContainer.child("DeletedObjects")
+                ?.childrenNamed("DeletedObject")
+                ?.mapNotNull { delEl ->
+                    val uuidText = delEl.childText("UUID")?.trim() ?: return@mapNotNull null
+                    val delTime = KdbxTimestamp.decode(delEl.childText("DeletionTime"))
+                    DeletedObject(VaultUuid.fromBase64(uuidText), delTime)
+                }
+                ?: emptyList()
+        } catch (t: Throwable) {
+            generatorHistory.forEach { it.close() }
+            rootGroup.close()
+            throw t
+        }
+
+        return Vault(
+            meta = meta,
+            rootGroup = rootGroup,
+            deletedObjects = deletedObjects,
+            attachments = attachments,
+            generatorHistory = generatorHistory,
+            publicCustomData = publicCustomData
+        )
     }
 
     private fun serializeGroup(
@@ -707,39 +716,62 @@ internal object KdbxXmlMapper {
             .toList()
     }
 
+    private const val GENERATOR_HISTORY_TAG_BYTES: Int = 4
+
     private fun encodeGeneratorHistory(
         records: List<GeneratorHistoryRecord>,
         innerStream: ChaCha20InnerStream
-    ): String =
-        records.joinToString("\n") { rec ->
+    ): String {
+        val digest = platformDigestProvider()
+        return records.joinToString("\n") { rec ->
             val modeB64 = VaultBase64.encode(rec.mode.encodeToByteArray())
             val cipherB64 = rec.secret.toUtf8SecretBytes().use { utf8 ->
                 utf8.useBytes { plainBytes ->
-                    val cipherBytes = innerStream.process(plainBytes)
+                    val sha = digest.sha256(plainBytes)
+                    val tagged = ByteArray(GENERATOR_HISTORY_TAG_BYTES + plainBytes.size)
                     try {
-                        VaultBase64.encode(cipherBytes)
+                        sha.copyInto(
+                            destination = tagged,
+                            destinationOffset = 0,
+                            startIndex = 0,
+                            endIndex = GENERATOR_HISTORY_TAG_BYTES
+                        )
+                        plainBytes.copyInto(tagged, destinationOffset = GENERATOR_HISTORY_TAG_BYTES)
+                        val cipherBytes = innerStream.process(tagged)
+                        try {
+                            VaultBase64.encode(cipherBytes)
+                        } finally {
+                            cipherBytes.fill(0)
+                        }
                     } finally {
-                        cipherBytes.fill(0)
+                        sha.fill(0)
+                        tagged.fill(0)
                     }
                 }
             }
-            "v2|${rec.id.toHexString()}|${rec.createdAtEpochSeconds}|$modeB64|${rec.entropyBits}|$cipherB64"
+            "v3|${rec.id.toHexString()}|${rec.createdAtEpochSeconds}|$modeB64|${rec.entropyBits}|$cipherB64"
         }
+    }
 
     private fun decodeGeneratorHistory(
         raw: String,
         innerStream: ChaCha20InnerStream
     ): List<GeneratorHistoryRecord> {
         if (raw.isBlank()) return emptyList()
+        val digest = platformDigestProvider()
         val records = mutableListOf<GeneratorHistoryRecord>()
         try {
             for (line in raw.lineSequence()) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) continue
                 val parts = trimmed.split('|')
-                val isV2 = parts.size == 6 && parts[0] == "v2"
-                val offset = if (isV2) 1 else 0
-                if (!isV2 && parts.size != 5) continue
+                val version = when {
+                    parts.size == 6 && parts[0] == "v3" -> 3
+                    parts.size == 6 && parts[0] == "v2" -> 2
+                    parts.size == 5 -> 1
+                    else -> continue
+                }
+                val offset = if (version >= 2) 1 else 0
 
                 val id = runCatching { VaultUuid.fromHex(parts[offset]) }.getOrNull() ?: continue
                 val createdAt = parts[offset + 1].toLongOrNull() ?: continue
@@ -748,39 +780,77 @@ internal object KdbxXmlMapper {
 
                 val secretPart = parts[offset + 4]
                 val chars = CharArray(secretPart.length) { secretPart[it] }
-                val secret = try {
-                    val decoded = VaultBase64.decodeChars(chars)
-                    if (isV2) {
-                        val plain = try {
-                            innerStream.process(decoded)
-                        } finally {
-                            decoded.fill(0)
+                val secret: SecretChars? = try {
+                    val decoded = runCatching { VaultBase64.decodeChars(chars) }.getOrNull() ?: continue
+                    when (version) {
+                        3 -> {
+                            val tagged = try {
+                                innerStream.process(decoded)
+                            } finally {
+                                decoded.fill(0)
+                            }
+                            try {
+                                if (tagged.size < GENERATOR_HISTORY_TAG_BYTES) {
+                                    null
+                                } else {
+                                    val expectedTag = tagged.copyOfRange(0, GENERATOR_HISTORY_TAG_BYTES)
+                                    val plain = tagged.copyOfRange(GENERATOR_HISTORY_TAG_BYTES, tagged.size)
+                                    val actualSha = digest.sha256(plain)
+                                    val actualTag = actualSha.copyOfRange(0, GENERATOR_HISTORY_TAG_BYTES)
+                                    try {
+                                        if (ConstantTime.constantTimeEquals(expectedTag, actualTag)) {
+                                            Utf8SecretDecoder.decodeToSecretChars(plain)
+                                        } else {
+                                            // External KDBX client re-saved with a new InnerRandomStreamKey;
+                                            // skip stale encrypted history instead of failing vault unlock.
+                                            null
+                                        }
+                                    } finally {
+                                        expectedTag.fill(0)
+                                        plain.fill(0)
+                                        actualSha.fill(0)
+                                        actualTag.fill(0)
+                                    }
+                                }
+                            } finally {
+                                tagged.fill(0)
+                            }
                         }
-                        try {
-                            Utf8SecretDecoder.decodeToSecretChars(plain)
-                        } finally {
-                            plain.fill(0)
+                        2 -> {
+                            val plain = try {
+                                innerStream.process(decoded)
+                            } finally {
+                                decoded.fill(0)
+                            }
+                            try {
+                                runCatching { Utf8SecretDecoder.decodeToSecretChars(plain) }.getOrNull()
+                            } finally {
+                                plain.fill(0)
+                            }
                         }
-                    } else {
-                        try {
-                            Utf8SecretDecoder.decodeToSecretChars(decoded)
-                        } finally {
-                            decoded.fill(0)
+                        else -> {
+                            try {
+                                runCatching { Utf8SecretDecoder.decodeToSecretChars(decoded) }.getOrNull()
+                            } finally {
+                                decoded.fill(0)
+                            }
                         }
                     }
                 } finally {
                     chars.fill('\u0000')
                 }
 
-                records.add(
-                    GeneratorHistoryRecord(
-                        id = id,
-                        createdAtEpochSeconds = createdAt,
-                        secret = secret,
-                        mode = mode,
-                        entropyBits = entropyBits
+                if (secret != null) {
+                    records.add(
+                        GeneratorHistoryRecord(
+                            id = id,
+                            createdAtEpochSeconds = createdAt,
+                            secret = secret,
+                            mode = mode,
+                            entropyBits = entropyBits
+                        )
                     )
-                )
+                }
             }
             return records
         } catch (t: Throwable) {

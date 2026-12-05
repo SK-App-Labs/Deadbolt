@@ -139,16 +139,13 @@ fun AuthenticatedShell(
     val showShellChrome = !showChangeMasterPassword && !isMergeReviewRoute && !isCompactVaultSubScreen
 
     PlatformBackHandler(
-        enabled = pendingImport is PendingImportUiState.ReadyToMerge ||
-            showChangeMasterPassword ||
-            (activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail) ||
-            activeTab != AuthenticatedTab.VAULT
+        enabled = !showChangeMasterPassword &&
+            !isMergeReviewRoute &&
+            ((activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail) ||
+                activeTab != AuthenticatedTab.VAULT)
     ) {
         container.autoLockController.onUserInteraction()
         when {
-            pendingImport is PendingImportUiState.ReadyToMerge ->
-                scope.launch { container.sessionManager.cancelPendingImport() }
-            showChangeMasterPassword -> showChangeMasterPassword = false
             activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail ->
                 vaultRoute = VaultRoute.List
             activeTab != AuthenticatedTab.VAULT -> activeTab = AuthenticatedTab.VAULT
