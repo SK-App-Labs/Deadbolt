@@ -601,7 +601,7 @@
 			defaultConfigurationName = Release;
 		};
 		E11200010000000000000001 /* Build configuration list for PBXNativeTarget "DeadboltAutoFillExtension" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				E11400010000000000000001 /* Debug */,
 				E11500010000000000000001 /* Release */,
