@@ -14,13 +14,29 @@ class VariantDictionary private constructor(
     constructor() : this(linkedMapOf())
 
     sealed class VariantValue {
-        data class UInt32(val value: UInt) : VariantValue()
-        data class UInt64(val value: ULong) : VariantValue()
-        data class Bool(val value: Boolean) : VariantValue()
-        data class Int32(val value: Int) : VariantValue()
-        data class Int64(val value: Long) : VariantValue()
-        data class Str(val value: String) : VariantValue()
+        abstract fun deepCopy(): VariantValue
+
+        data class UInt32(val value: UInt) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
+        data class UInt64(val value: ULong) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
+        data class Bool(val value: Boolean) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
+        data class Int32(val value: Int) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
+        data class Int64(val value: Long) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
+        data class Str(val value: String) : VariantValue() {
+            override fun deepCopy(): VariantValue = this
+        }
         class Bytes(val value: ByteArray) : VariantValue() {
+            override fun deepCopy(): VariantValue = Bytes(value.copyOf())
+
             override fun equals(other: Any?): Boolean =
                 this === other || (other is Bytes && value.contentEquals(other.value))
 
@@ -82,6 +98,28 @@ class VariantDictionary private constructor(
             }
         }
         return out
+    }
+
+    fun isEmpty(): Boolean = entries.isEmpty()
+
+    fun putValue(key: String, value: VariantValue) {
+        entries[key] = value.deepCopy()
+    }
+
+    fun asValueMap(): Map<String, VariantValue> {
+        val out = linkedMapOf<String, VariantValue>()
+        for ((k, v) in entries) {
+            out[k] = v.deepCopy()
+        }
+        return out
+    }
+
+    fun deepCopy(): VariantDictionary {
+        val copy = linkedMapOf<String, VariantValue>()
+        for ((k, v) in entries) {
+            copy[k] = v.deepCopy()
+        }
+        return VariantDictionary(copy)
     }
 
     fun serialize(): ByteArray {

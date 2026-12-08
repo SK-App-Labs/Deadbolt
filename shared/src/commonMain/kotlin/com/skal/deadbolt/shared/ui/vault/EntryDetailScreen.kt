@@ -48,19 +48,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.vault.model.EntryCategory
 import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.EntryDetailMetadata
 import com.skal.deadbolt.shared.session.EntrySecretBundle
+import com.skal.deadbolt.shared.session.LiveTotpSnapshot
+import com.skal.deadbolt.shared.session.TotpConfigStatus
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.components.ColorCodedSecretText
+import com.skal.deadbolt.shared.ui.components.DisplayFormatting
 import com.skal.deadbolt.shared.ui.components.PasswordStrengthPill
 import com.skal.deadbolt.shared.ui.components.SecureDialog
 import com.skal.deadbolt.shared.ui.components.formatLocalBackupTimestamp
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
 import com.skal.deadbolt.shared.ui.theme.DeadboltThemeTokens
 import com.skal.deadbolt.shared.ui.theme.DeadboltTypography
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -85,7 +90,7 @@ fun EntryDetailScreen(
     var isDisposed by remember(entryUuid) { mutableStateOf(false) }
 
     var passwordRevealed by remember(entryUuid) { mutableStateOf(false) }
-    var otpRevealed by remember(entryUuid) { mutableStateOf(false) }
+    var liveTotp by remember(entryUuid) { mutableStateOf<LiveTotpSnapshot?>(null) }
     val revealedCustomFields = remember(entryUuid) { mutableStateMapOf<String, Boolean>() }
     val revealedHistoryIndices = remember(entryUuid) { mutableStateMapOf<Int, Boolean>() }
     var historyExpanded by remember(entryUuid) { mutableStateOf(false) }
@@ -93,6 +98,9 @@ fun EntryDetailScreen(
     var showOverflowMenu by remember(entryUuid) { mutableStateOf(false) }
     var showDeleteConfirm by remember(entryUuid) { mutableStateOf(false) }
     var pendingRestoreHistoryIndex by remember(entryUuid) { mutableStateOf<Int?>(null) }
+    var showMoveToFolderSheet by remember(entryUuid) { mutableStateOf(false) }
+    var pendingRemoveAttachment by remember(entryUuid) { mutableStateOf<String?>(null) }
+    var isAttachmentBusy by remember(entryUuid) { mutableStateOf(false) }
 
     LaunchedEffect(entryUuid, unlockedState.vaultRevision) {
         isLoading = true
@@ -106,10 +114,27 @@ fun EntryDetailScreen(
         metadata = meta
         secretBundle = bundle
         passwordRevealed = false
-        otpRevealed = false
         revealedCustomFields.clear()
         revealedHistoryIndices.clear()
         isLoading = false
+    }
+
+    LaunchedEffect(entryUuid, unlockedState.vaultRevision, metadata?.hasOtp, metadata?.totpMetadata?.status) {
+        if (metadata?.hasOtp != true || metadata?.totpMetadata?.status != TotpConfigStatus.VALID) {
+            liveTotp?.close()
+            liveTotp = null
+            return@LaunchedEffect
+        }
+        while (isActive && !isDisposed) {
+            val next = container.sessionManager.generateEntryTotpCode(entryUuid)
+            if (!isActive || isDisposed) {
+                next?.close()
+                break
+            }
+            liveTotp?.close()
+            liveTotp = next
+            delay(500L)
+        }
     }
 
     // CRITICAL MEMORY HYGIENE: Zeroize every decrypted SecretChars copy immediately on leave.
@@ -118,6 +143,8 @@ fun EntryDetailScreen(
             isDisposed = true
             secretBundle?.close()
             secretBundle = null
+            liveTotp?.close()
+            liveTotp = null
         }
     }
 
@@ -143,8 +170,13 @@ fun EntryDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val subtitle = if (!detail.inRecycleBin && detail.groupPath.isNotBlank()) {
+                                "${categoryDisplayLabel(detail.category)} \u2022 ${detail.groupPath}"
+                            } else {
+                                categoryDisplayLabel(detail.category)
+                            }
                             Text(
-                                text = categoryDisplayLabel(detail.category),
+                                text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -204,6 +236,40 @@ fun EntryDetailScreen(
                                         }
                                     )
                                 } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Move to Folder") },
+                                        leadingIcon = {
+                                            Icon(DeadboltIcons.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showMoveToFolderSheet = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Attach File") },
+                                        leadingIcon = {
+                                            Icon(DeadboltIcons.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        enabled = !isAttachmentBusy,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            isAttachmentBusy = true
+                                            scope.launch {
+                                                try {
+                                                    container.sessionManager.attachFileToEntryViaPicker(detail.uuid)
+                                                        .onSuccess { fileName -> onShowMessage("Attached \"$fileName\".") }
+                                                        .onFailure { err ->
+                                                            if (err.message != "Attachment cancelled.") {
+                                                                onShowMessage(err.message ?: "Failed to attach file.")
+                                                            }
+                                                        }
+                                                } finally {
+                                                    isAttachmentBusy = false
+                                                }
+                                            }
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -334,7 +400,7 @@ fun EntryDetailScreen(
             val showStrengthPill = detail.hasPassword &&
                 (detail.category == null || detail.category == EntryCategory.LOGIN || detail.category == EntryCategory.PASSKEY)
             val showPrimaryCard = detail.username.isNotBlank() || showPasswordSection ||
-                (detail.hasOtp && secrets.otpUri != null) || detail.url.isNotBlank()
+                detail.hasOtp || detail.url.isNotBlank()
 
             // Primary Credentials Card
             if (showPrimaryCard) {
@@ -449,46 +515,95 @@ fun EntryDetailScreen(
                             }
                         }
 
-                        val otpSecret = secrets.otpUri
-                        if (detail.hasOtp && otpSecret != null) {
+                        if (detail.hasOtp) {
                             if (hasAboveSection) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                             hasAboveSection = true
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                            val totpMeta = detail.totpMetadata
+                            val activeCode = liveTotp
+                            val securityColors = DeadboltThemeTokens.securityColors
+
+                            if (totpMeta?.status == TotpConfigStatus.VALID && activeCode != null && !activeCode.code.isDestroyed) {
+                                val isExpiringSoon = activeCode.remainingSeconds <= 5
+                                val ringProgress = (activeCode.remainingSeconds.toFloat() / activeCode.periodSeconds.toFloat())
+                                    .coerceIn(0f, 1f)
+                                val accentColor = if (isExpiringSoon) {
+                                    securityColors.warningAccent
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            scope.launch {
+                                                if (container.sessionManager.copyEntryOtp(detail.uuid)) {
+                                                    onShowMessage("2FA code copied.")
+                                                }
+                                            }
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Two-Factor Code (2FA)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        FormattedTotpCodeText(
+                                            snapshot = activeCode,
+                                            color = if (isExpiringSoon) accentColor else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            progress = { ringProgress },
+                                            strokeWidth = 3.dp,
+                                            color = accentColor,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Text(
+                                            text = "${activeCode.remainingSeconds}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accentColor
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(4.dp))
+
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                if (container.sessionManager.copyEntryOtp(detail.uuid)) {
+                                                    onShowMessage("2FA code copied.")
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy 2FA code")
+                                    }
+                                }
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         text = "Two-Factor Code (2FA)",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(Modifier.height(4.dp))
-                                    ColorCodedSecretText(
-                                        secret = otpSecret,
-                                        revealed = otpRevealed,
-                                        style = DeadboltTypography.secretMonospace
+                                    Text(
+                                        text = totpMeta?.errorReason ?: "Invalid 2FA setup key — edit entry to update.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
                                     )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        container.autoLockController.onUserInteraction()
-                                        otpRevealed = !otpRevealed
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = if (otpRevealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
-                                        contentDescription = if (otpRevealed) "Hide 2FA" else "Reveal 2FA"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        scope.launch { container.sessionManager.copyEntryOtp(detail.uuid) }
-                                    }
-                                ) {
-                                    Icon(DeadboltIcons.ContentCopy, contentDescription = "Copy 2FA")
                                 }
                             }
                         }
@@ -647,6 +762,140 @@ fun EntryDetailScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Binary File Attachments Card
+            if (detail.attachments.isNotEmpty() || !detail.inRecycleBin) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = DeadboltIcons.AttachFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (detail.attachments.isEmpty()) {
+                                        "Attachments"
+                                    } else {
+                                        "Attachments (${detail.attachments.size})"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            if (!detail.inRecycleBin) {
+                                TextButton(
+                                    enabled = !isAttachmentBusy,
+                                    onClick = {
+                                        isAttachmentBusy = true
+                                        scope.launch {
+                                            try {
+                                                container.sessionManager.attachFileToEntryViaPicker(detail.uuid)
+                                                    .onSuccess { fileName -> onShowMessage("Attached \"$fileName\".") }
+                                                    .onFailure { err ->
+                                                        if (err.message != "Attachment cancelled.") {
+                                                            onShowMessage(err.message ?: "Failed to attach file.")
+                                                        }
+                                                    }
+                                            } finally {
+                                                isAttachmentBusy = false
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(if (isAttachmentBusy) "Working..." else "+ Attach")
+                                }
+                            }
+                        }
+
+                        if (detail.attachments.isEmpty()) {
+                            Text(
+                                text = "Attach encrypted keys, certificates, or documents (up to 10 MiB per file).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            detail.attachments.forEachIndexed { idx, att ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = att.fileName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = DisplayFormatting.formatByteSize(att.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        enabled = !isAttachmentBusy,
+                                        onClick = {
+                                            isAttachmentBusy = true
+                                            scope.launch {
+                                                try {
+                                                    when (
+                                                        val exportRes = container.sessionManager.exportEntryAttachmentViaPicker(
+                                                            entryUuid = detail.uuid,
+                                                            fileName = att.fileName
+                                                        )
+                                                    ) {
+                                                        is DocumentExportResult.Success ->
+                                                            onShowMessage("Saved \"${exportRes.displayName}\".")
+                                                        DocumentExportResult.Cancelled -> Unit
+                                                        is DocumentExportResult.Error ->
+                                                            onShowMessage(exportRes.message)
+                                                    }
+                                                } finally {
+                                                    isAttachmentBusy = false
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text("Save")
+                                    }
+                                    if (!detail.inRecycleBin) {
+                                        IconButton(
+                                            enabled = !isAttachmentBusy,
+                                            onClick = { pendingRemoveAttachment = att.fileName }
+                                        ) {
+                                            Icon(
+                                                imageVector = DeadboltIcons.Delete,
+                                                contentDescription = "Remove ${att.fileName}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -892,4 +1141,99 @@ fun EntryDetailScreen(
             }
         }
     }
+
+    if (showMoveToFolderSheet && detail != null) {
+        FolderPickerSheet(
+            groups = unlockedState.vaultSnapshot.groups,
+            selectedGroupUuid = detail.groupUuid,
+            title = "Move Entry To Folder",
+            onSelect = { targetFolderUuid ->
+                scope.launch {
+                    container.sessionManager.moveEntryToGroup(detail.uuid, targetFolderUuid)
+                        .onSuccess {
+                            val folderName = unlockedState.vaultSnapshot.groups
+                                .firstOrNull { it.uuid == targetFolderUuid }?.name ?: "Folder"
+                            onShowMessage("Moved to \"$folderName\".")
+                        }
+                        .onFailure { err -> onShowMessage(err.message ?: "Failed to move entry.") }
+                }
+            },
+            onDismiss = { showMoveToFolderSheet = false }
+        )
+    }
+
+    val removeFileName = pendingRemoveAttachment
+    if (removeFileName != null && detail != null) {
+        SecureDialog(onDismissRequest = { pendingRemoveAttachment = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(20.dp)
+                ) {
+                    Text(
+                        text = "Remove Attachment?",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = "\"$removeFileName\" will be detached from this entry.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(onClick = { pendingRemoveAttachment = null }) { Text("Cancel") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                pendingRemoveAttachment = null
+                                scope.launch {
+                                    container.sessionManager.removeEntryAttachment(detail.uuid, removeFileName)
+                                        .onSuccess { onShowMessage("Removed \"$removeFileName\".") }
+                                        .onFailure { err -> onShowMessage(err.message ?: "Failed to remove attachment.") }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            )
+                        ) {
+                            Text("Remove")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormattedTotpCodeText(
+    snapshot: LiveTotpSnapshot,
+    color: androidx.compose.ui.graphics.Color
+) {
+    val annotated = snapshot.code.useChars { chars ->
+        androidx.compose.ui.text.buildAnnotatedString {
+            val splitAt = chars.size / 2
+            for (i in chars.indices) {
+                if (i == splitAt && chars.size >= 6) {
+                    append(' ')
+                }
+                append(chars[i])
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.headlineSmall.copy(
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+        ),
+        color = color
+    )
 }

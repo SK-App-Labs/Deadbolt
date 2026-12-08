@@ -1,12 +1,15 @@
 package com.skal.deadbolt.core.platform.biometrics
 
 import com.skal.deadbolt.core.platform.IosPlatformBridge
+import com.skal.deadbolt.core.platform.security.AutoLockController
 
 /**
  * Fail-closed iOS [HardwareBiometricBackend] delegating to Swift's Secure Enclave / LocalAuthentication
  * implementation registered on [IosPlatformBridge.biometricBackend].
  */
-class IosHardwareBiometricBackend : HardwareBiometricBackend {
+class IosHardwareBiometricBackend(
+    private val autoLockController: AutoLockController? = null
+) : HardwareBiometricBackend {
 
     override fun checkAvailability(): BiometricAvailability =
         IosPlatformBridge.biometricBackend?.checkAvailability() ?: BiometricAvailability.UNSUPPORTED
@@ -25,7 +28,13 @@ class IosHardwareBiometricBackend : HardwareBiometricBackend {
     ): BiometricResult<Pair<ByteArray, ByteArray>> {
         val delegate = IosPlatformBridge.biometricBackend
             ?: return BiometricResult.HardwareUnavailable("iOS Secure Enclave biometric bridge is not registered.")
-        return delegate.promptAndEncrypt(keyAlias, tier, plaintext, promptInfo)
+        return if (autoLockController != null) {
+            autoLockController.withSystemDialogExemption {
+                delegate.promptAndEncrypt(keyAlias, tier, plaintext, promptInfo)
+            }
+        } else {
+            delegate.promptAndEncrypt(keyAlias, tier, plaintext, promptInfo)
+        }
     }
 
     override suspend fun promptAndDecrypt(
@@ -36,7 +45,13 @@ class IosHardwareBiometricBackend : HardwareBiometricBackend {
     ): BiometricResult<ByteArray> {
         val delegate = IosPlatformBridge.biometricBackend
             ?: return BiometricResult.HardwareUnavailable("iOS Secure Enclave biometric bridge is not registered.")
-        return delegate.promptAndDecrypt(keyAlias, iv, ciphertextWithTag, promptInfo)
+        return if (autoLockController != null) {
+            autoLockController.withSystemDialogExemption {
+                delegate.promptAndDecrypt(keyAlias, iv, ciphertextWithTag, promptInfo)
+            }
+        } else {
+            delegate.promptAndDecrypt(keyAlias, iv, ciphertextWithTag, promptInfo)
+        }
     }
 
     override fun deleteKey(keyAlias: String) {

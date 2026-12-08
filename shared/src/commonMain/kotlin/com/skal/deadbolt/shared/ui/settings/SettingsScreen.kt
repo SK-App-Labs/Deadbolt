@@ -41,14 +41,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.skal.deadbolt.core.crypto.envelope.SecretKey128
 import com.skal.deadbolt.core.crypto.memory.SecretChars
+import com.skal.deadbolt.core.crypto.primitives.Argon2Variant
 import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
 import com.skal.deadbolt.core.platform.biometrics.BiometricResult
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.vault.kdbx.KdbxCipher
+import com.skal.deadbolt.shared.autofill.AutofillPlatform
+import com.skal.deadbolt.shared.autofill.openAutofillServiceSettings
+import com.skal.deadbolt.shared.autofill.queryAutofillServiceStatus
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.VaultSessionManager
 import com.skal.deadbolt.shared.session.VaultSessionState
@@ -70,17 +79,33 @@ fun SettingsScreen(
     container: DeadboltAppContainer,
     unlockedState: VaultSessionState.Unlocked,
     onOpenChangeMasterPassword: () -> Unit,
+    onOpenVaultHealth: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val biometricAvailability = remember(unlockedState.hardwareTier) {
         container.sessionManager.checkBiometricAvailability()
     }
+    var autofillStatus by remember { mutableStateOf(queryAutofillServiceStatus()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autofillStatus = queryAutofillServiceStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var isExportingBackup by remember { mutableStateOf(false) }
     var isImportingBackup by remember { mutableStateOf(false) }
+    var isImportingCsv by remember { mutableStateOf(false) }
+    var isGeneratingKeyFile by remember { mutableStateOf(false) }
     var isTogglingBiometric by remember { mutableStateOf(false) }
+    var isSyncingQuickType by remember { mutableStateOf(false) }
     var showEmergencyKitSheet by remember { mutableStateOf(false) }
+    var showEncryptionSettingsSheet by remember { mutableStateOf(false) }
     var showAboutSecuritySheet by remember { mutableStateOf(false) }
 
     val snapshot = unlockedState.vaultSnapshot
@@ -148,6 +173,26 @@ fun SettingsScreen(
                         isImportingBackup = false
                         res.onFailure { err ->
                             onShowMessage(err.message ?: "Import cancelled.")
+                        }
+                    }
+                }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsActionRow(
+                icon = DeadboltIcons.UploadFile,
+                title = "Import from CSV (Offline)",
+                subtitle = "Migrate from KeePassXC, Bitwarden, 1Password, or browsers",
+                isBusy = isImportingCsv,
+                onClick = {
+                    if (isImportingCsv) return@SettingsActionRow
+                    isImportingCsv = true
+                    scope.launch {
+                        val res = container.sessionManager.pickCsvForImportViaSaf()
+                        isImportingCsv = false
+                        res.onFailure { err ->
+                            onShowMessage(err.message ?: "CSV import cancelled.")
                         }
                     }
                 }
@@ -343,6 +388,170 @@ fun SettingsScreen(
                 subtitle = "Update password, secret key, or key file",
                 onClick = onOpenChangeMasterPassword
             )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsActionRow(
+                icon = DeadboltIcons.HealthCheck,
+                title = "Vault Health Audit",
+                subtitle = "Check weak, reused, stale, or 2FA-missing entries",
+                onClick = onOpenVaultHealth
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            val writeOpts = unlockedState.writeOptions
+            val cipherShort = when (writeOpts.cipher) {
+                KdbxCipher.CHACHA20 -> "ChaCha20"
+                KdbxCipher.AES_256_CBC -> "AES-256-CBC"
+            }
+            SettingsActionRow(
+                icon = DeadboltIcons.Tune,
+                title = "Encryption & KDF Settings",
+                subtitle = "$cipherShort \u2022 Argon2 ${writeOpts.kdfParams.memoryKiB / 1024} MiB",
+                onClick = { showEncryptionSettingsSheet = true }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsActionRow(
+                icon = DeadboltIcons.Key,
+                title = "Generate Key File (.keyx)",
+                subtitle = "Create a local KeePass 2.0 XML key file",
+                isBusy = isGeneratingKeyFile,
+                onClick = {
+                    if (isGeneratingKeyFile) return@SettingsActionRow
+                    isGeneratingKeyFile = true
+                    scope.launch {
+                        val res = container.sessionManager.generateAndExportKeyFileViaSaf()
+                        isGeneratingKeyFile = false
+                        when (res) {
+                            is DocumentExportResult.Success ->
+                                onShowMessage("Generated key file: ${res.displayName}")
+                            DocumentExportResult.Cancelled ->
+                                onShowMessage("Key file export cancelled.")
+                            is DocumentExportResult.Error ->
+                                onShowMessage(res.message)
+                        }
+                    }
+                }
+            )
+
+            if (autofillStatus.supported) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                when (autofillStatus.platform) {
+                    AutofillPlatform.ANDROID -> {
+                        SettingsActionRow(
+                            icon = DeadboltIcons.Shield,
+                            iconTint = if (autofillStatus.enabled) {
+                                secColors.onVerifiedContainer
+                            } else {
+                                secColors.warningAccent
+                            },
+                            title = "Android Autofill Service",
+                            subtitle = if (autofillStatus.enabled) {
+                                "Enabled as system autofill provider (Tap to manage)"
+                            } else {
+                                "Disabled \u2022 Tap to enable in Android System Settings"
+                            },
+                            subtitleColor = if (autofillStatus.enabled) {
+                                secColors.onVerifiedContainer
+                            } else {
+                                secColors.warningAccent
+                            },
+                            onClick = {
+                                scope.launch {
+                                    val opened = openAutofillServiceSettings(container.autoLockController)
+                                    autofillStatus = queryAutofillServiceStatus()
+                                    if (!opened) {
+                                        onShowMessage("Unable to open system Autofill settings.")
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    AutofillPlatform.IOS -> {
+                        SettingsActionRow(
+                            icon = DeadboltIcons.Shield,
+                            iconTint = if (autofillStatus.enabled) {
+                                secColors.onVerifiedContainer
+                            } else {
+                                secColors.warningAccent
+                            },
+                            title = "iOS AutoFill & Passwords",
+                            subtitle = if (autofillStatus.enabled) {
+                                "Enabled in iOS AutoFill Passwords (Tap to manage)"
+                            } else {
+                                "Enable in iOS Settings \u203A General \u203A AutoFill & Passwords"
+                            },
+                            subtitleColor = if (autofillStatus.enabled) {
+                                secColors.onVerifiedContainer
+                            } else {
+                                secColors.warningAccent
+                            },
+                            onClick = {
+                                scope.launch {
+                                    val opened = openAutofillServiceSettings(container.autoLockController)
+                                    autofillStatus = queryAutofillServiceStatus()
+                                    if (!opened) {
+                                        onShowMessage(
+                                            "Open iOS Settings \u203A General \u203A AutoFill & Passwords and enable Deadbolt."
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        if (autofillStatus.supportsQuickTypeSync) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = DeadboltIcons.Refresh,
+                                title = "Sync QuickType Suggestions",
+                                subtitle = "Updates domain & username suggestions only (never passwords)",
+                                isBusy = isSyncingQuickType,
+                                onClick = {
+                                    if (isSyncingQuickType) return@SettingsActionRow
+                                    isSyncingQuickType = true
+                                    scope.launch {
+                                        val res = container.sessionManager.syncQuickTypeIndex()
+                                        isSyncingQuickType = false
+                                        autofillStatus = queryAutofillServiceStatus()
+                                        res.fold(
+                                            onSuccess = { count ->
+                                                onShowMessage("Synced $count domain/username QuickType suggestions.")
+                                            },
+                                            onFailure = { err ->
+                                                onShowMessage(err.message ?: "QuickType sync unavailable.")
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = DeadboltIcons.Delete,
+                                title = "Clear QuickType Index",
+                                subtitle = "Remove all Deadbolt domain/username suggestions from iOS",
+                                onClick = {
+                                    scope.launch {
+                                        val res = container.sessionManager.clearQuickTypeIndex()
+                                        if (res.getOrDefault(false)) {
+                                            onShowMessage("Cleared QuickType credential suggestions.")
+                                        } else {
+                                            onShowMessage("Unable to clear QuickType credential index.")
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // 3. VAULT & PRIVACY
@@ -366,9 +575,17 @@ fun SettingsScreen(
         )
     }
 
+    if (showEncryptionSettingsSheet) {
+        EncryptionSettingsSheet(
+            container = container,
+            unlockedState = unlockedState,
+            onDismiss = { showEncryptionSettingsSheet = false },
+            onShowMessage = onShowMessage
+        )
+    }
+
     if (showAboutSecuritySheet) {
         AboutSecurityBottomSheet(
-            container = container,
             unlockedState = unlockedState,
             onDismiss = { showAboutSecuritySheet = false }
         )
@@ -385,7 +602,9 @@ private fun SettingsSection(
             text = title,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .semantics { heading() }
         )
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -650,13 +869,16 @@ private fun EmergencyKitBottomSheet(
 
 @Composable
 private fun AboutSecurityBottomSheet(
-    container: DeadboltAppContainer,
     unlockedState: VaultSessionState.Unlocked,
     onDismiss: () -> Unit
 ) {
     val snapshot = unlockedState.vaultSnapshot
-    val kdf = container.sessionManager.writeOptions.kdfParams
-    val cipherLabel = when (container.sessionManager.writeOptions.cipher) {
+    val kdf = unlockedState.writeOptions.kdfParams
+    val variantLabel = when (kdf.variant) {
+        Argon2Variant.ARGON2_ID -> "Argon2id"
+        Argon2Variant.ARGON2_D -> "Argon2d"
+    }
+    val cipherLabel = when (unlockedState.writeOptions.cipher) {
         KdbxCipher.CHACHA20 -> "ChaCha20 (20-round) + HMAC-SHA256"
         KdbxCipher.AES_256_CBC -> "AES-256-CBC + HMAC-SHA256"
     }
@@ -710,7 +932,7 @@ private fun AboutSecurityBottomSheet(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        text = "Key Derivation: Argon2id (${kdf.memoryKiB / 1024} MiB, " +
+                        text = "Key Derivation: $variantLabel (${kdf.memoryKiB / 1024} MiB, " +
                             "${kdf.iterations} iterations, ${DisplayFormatting.formatLanes(kdf.parallelism)})",
                         style = MaterialTheme.typography.bodySmall
                     )

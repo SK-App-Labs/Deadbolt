@@ -13,6 +13,7 @@ import com.skal.deadbolt.core.platform.security.AutoLockController
 import com.skal.deadbolt.core.platform.security.applyFlagSecure
 import com.skal.deadbolt.core.platform.storage.AndroidDocumentBridge
 import com.skal.deadbolt.core.platform.storage.AndroidPrivateStorage
+import com.skal.deadbolt.shared.autofill.AndroidAutofillSettingsHolder
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class AndroidDeadboltHost private constructor(appContext: Context) {
     val container: DeadboltAppContainer
 
     init {
+        AndroidAutofillSettingsHolder.init(appContext, activityHost)
         val privateStorage = AndroidPrivateStorage(appContext)
         val biometricBackend = AndroidHardwareBiometricBackend(
             appContext = appContext,
@@ -61,12 +63,12 @@ class AndroidDeadboltHost private constructor(appContext: Context) {
     }
 
     /**
-     * Must be invoked in `MainActivity.onCreate()` BEFORE `STARTED` so SAF `ActivityResultLauncher`
-     * registers safely.
+     * Must be invoked in `Activity.onCreate()` BEFORE `STARTED` so SAF `ActivityResultLauncher`
+     * (when [registerSafLauncher] is true) and `BiometricPrompt` host bindings register safely.
      */
-    fun attachActivity(activity: FragmentActivity) {
+    fun attachActivity(activity: FragmentActivity, registerSafLauncher: Boolean = true) {
         activity.applyFlagSecure()
-        activityHost.attach(activity)
+        activityHost.attach(activity, registerSafLauncher = registerSafLauncher)
     }
 
     fun detachActivity(activity: FragmentActivity) {

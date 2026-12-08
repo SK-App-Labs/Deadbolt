@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
@@ -39,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -77,7 +80,7 @@ fun ColorCodedSecretText(
             text = SecretMasking.FIXED_SECRET_MASK,
             style = style,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = modifier
+            modifier = modifier.semantics { password() }
         )
         return
     }
@@ -101,7 +104,7 @@ fun ColorCodedSecretText(
     Text(
         text = annotated,
         style = style,
-        modifier = modifier
+        modifier = modifier.semantics { password() }
     )
 }
 
@@ -300,7 +303,11 @@ fun SecretPasswordField(
                     )
                 }
                 trailingActions?.invoke(this)
-                IconButton(onClick = { revealed = !revealed }, enabled = enabled) {
+                IconButton(
+                    onClick = { revealed = !revealed },
+                    enabled = enabled,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
                     Icon(
                         imageVector = if (revealed) DeadboltIcons.VisibilityOff else DeadboltIcons.Visibility,
                         contentDescription = if (revealed) "Hide secret" else "Reveal secret",

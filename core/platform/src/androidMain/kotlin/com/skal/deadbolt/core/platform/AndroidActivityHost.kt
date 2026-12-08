@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -14,78 +15,144 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
 /**
- * Lifecycle-safe bridge attaching a single [FragmentActivity] and its pre-registered
- * [ActivityResultLauncher] so `:core:platform` can invoke `BiometricPrompt` and Android SAF
- * pickers without deprecated `startActivityForResult` or leaking Activity references.
- *
- * Step 5's Android setup calls `host.attach(this)` inside `MainActivity.onCreate()` before `STARTED`.
+ * Lifecycle-safe bridge maintaining an Activity stack and per-activity pre-registered
+ * [ActivityResultLauncher] instances so `:core:platform` can invoke `BiometricPrompt` from the
+ * topmost active [FragmentActivity] (including `MainActivity`, `AutofillAuthActivity`, and
+ * `AutofillSaveActivity`) without overwriting or unregistering `MainActivity`'s SAF launcher.
  */
 class AndroidActivityHost {
 
     private val mutex = Mutex()
-    private var activityRef: WeakReference<FragmentActivity>? = null
-    private var safLauncher: ActivityResultLauncher<Intent>? = null
+    private val hostLock = Any()
+    private val activityStack = ArrayDeque<WeakReference<FragmentActivity>>()
+    private val safLaunchers = WeakHashMap<FragmentActivity, ActivityResultLauncher<Intent>>()
     private var pendingContinuation: CancellableContinuation<ActivityResult>? = null
+    private var pendingLauncherActivity: WeakReference<FragmentActivity>? = null
 
-    fun attach(activity: FragmentActivity) {
-        activityRef = WeakReference(activity)
-        safLauncher?.unregister()
-        safLauncher = activity.activityResultRegistry.register(
-            SAF_REGISTRY_KEY,
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-            val cont = pendingContinuation
-            pendingContinuation = null
-            if (cont != null && cont.isActive) {
-                cont.resume(result)
+    fun attach(activity: FragmentActivity, registerSafLauncher: Boolean = true) {
+        synchronized(hostLock) {
+            pruneDeadLocked()
+            activityStack.removeAll { it.get() === activity }
+            activityStack.addLast(WeakReference(activity))
+
+            if (registerSafLauncher) {
+                safLaunchers.remove(activity)?.unregister()
+                val launcher = activity.activityResultRegistry.register(
+                    SAF_REGISTRY_KEY,
+                    ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val cont = synchronized(hostLock) {
+                        val c = pendingContinuation
+                        pendingContinuation = null
+                        pendingLauncherActivity = null
+                        c
+                    }
+                    if (cont != null && cont.isActive) {
+                        cont.resume(result)
+                    }
+                }
+                safLaunchers[activity] = launcher
             }
         }
     }
 
     fun detach(activity: FragmentActivity) {
-        if (activityRef?.get() === activity) {
-            activityRef = null
-            safLauncher?.unregister()
-            safLauncher = null
-            if (!activity.isChangingConfigurations) {
-                pendingContinuation?.cancel()
+        val toCancel: CancellableContinuation<ActivityResult>? = synchronized(hostLock) {
+            activityStack.removeAll {
+                val ref = it.get()
+                ref == null || ref === activity
+            }
+            safLaunchers.remove(activity)?.unregister()
+
+            val activePendingOwner = pendingLauncherActivity?.get()
+            if (!activity.isChangingConfigurations && activePendingOwner === activity) {
+                val c = pendingContinuation
                 pendingContinuation = null
+                pendingLauncherActivity = null
+                c
+            } else {
+                null
             }
         }
+        toCancel?.cancel()
     }
 
-    companion object {
-        private const val SAF_REGISTRY_KEY = "deadbolt_saf_picker"
-    }
-
-    fun currentActivity(): FragmentActivity? {
-        val act = activityRef?.get() ?: return null
-        return if (act.isFinishing || act.isDestroyed) null else act
+    fun currentActivity(): FragmentActivity? = synchronized(hostLock) {
+        pruneDeadLocked()
+        for (idx in activityStack.lastIndex downTo 0) {
+            val act = activityStack[idx].get()
+            if (act != null && !act.isFinishing && !act.isDestroyed) {
+                return@synchronized act
+            }
+        }
+        null
     }
 
     suspend fun launchActivityForResult(intent: Intent): ActivityResult? = mutex.withLock {
-        val activity = currentActivity() ?: return@withLock null
-        val launcher = safLauncher ?: return@withLock null
+        val (activity, launcher) = synchronized(hostLock) {
+            pruneDeadLocked()
+            var selectedActivity: FragmentActivity? = null
+            var selectedLauncher: ActivityResultLauncher<Intent>? = null
+            for (idx in activityStack.lastIndex downTo 0) {
+                val act = activityStack[idx].get() ?: continue
+                if (act.isFinishing || act.isDestroyed) continue
+                val reg = safLaunchers[act]
+                if (reg != null) {
+                    selectedActivity = act
+                    selectedLauncher = reg
+                    break
+                }
+            }
+            selectedActivity to selectedLauncher
+        }
+
+        if (activity == null || launcher == null) return@withLock null
 
         suspendCancellableCoroutine { cont ->
-            pendingContinuation = cont
+            synchronized(hostLock) {
+                pendingContinuation = cont
+                pendingLauncherActivity = WeakReference(activity)
+            }
             cont.invokeOnCancellation {
-                if (pendingContinuation === cont) {
-                    pendingContinuation = null
+                synchronized(hostLock) {
+                    if (pendingContinuation === cont) {
+                        pendingContinuation = null
+                        pendingLauncherActivity = null
+                    }
                 }
             }
             ContextCompat.getMainExecutor(activity).execute {
                 try {
                     launcher.launch(intent)
                 } catch (_: Throwable) {
-                    if (pendingContinuation === cont) {
-                        pendingContinuation = null
+                    val shouldResume = synchronized(hostLock) {
+                        if (pendingContinuation === cont) {
+                            pendingContinuation = null
+                            pendingLauncherActivity = null
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    if (cont.isActive) {
+                    if (shouldResume && cont.isActive) {
                         cont.resume(ActivityResult(android.app.Activity.RESULT_CANCELED, null))
                     }
                 }
             }
         }
+    }
+
+    private fun pruneDeadLocked() {
+        val iter = activityStack.iterator()
+        while (iter.hasNext()) {
+            val act = iter.next().get()
+            if (act == null || act.isFinishing || act.isDestroyed) {
+                iter.remove()
+            }
+        }
+    }
+
+    companion object {
+        private const val SAF_REGISTRY_KEY = "deadbolt_saf_picker"
     }
 }

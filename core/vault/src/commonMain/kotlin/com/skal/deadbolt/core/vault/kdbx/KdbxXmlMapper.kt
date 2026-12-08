@@ -128,7 +128,7 @@ internal object KdbxXmlMapper {
         xmlText: String,
         innerStream: ChaCha20InnerStream,
         attachments: Map<String, VaultAttachment>,
-        publicCustomData: Map<String, ByteArray>
+        publicCustomDataValues: Map<String, VariantDictionary.VariantValue>
     ): Vault {
         val root = try {
             StrictXmlCodec.parse(xmlText)
@@ -204,7 +204,7 @@ internal object KdbxXmlMapper {
             deletedObjects = deletedObjects,
             attachments = attachments,
             generatorHistory = generatorHistory,
-            publicCustomData = publicCustomData
+            publicCustomDataValues = publicCustomDataValues
         )
     }
 

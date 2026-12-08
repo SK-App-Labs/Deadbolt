@@ -5,10 +5,12 @@ import com.skal.deadbolt.core.platform.biometrics.HardwareSecurityTier
 import com.skal.deadbolt.core.platform.security.AutoLockConfig
 import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.BackupState
+import com.skal.deadbolt.core.vault.kdbx.KdbxWriteOptions
 import com.skal.deadbolt.core.vault.model.EntryCategory
 import com.skal.deadbolt.core.vault.model.Vault
 import com.skal.deadbolt.core.vault.model.VaultGroup
 import com.skal.deadbolt.core.vault.model.VaultUuid
+import com.skal.deadbolt.core.vault.totp.OtpAuthUriParser
 
 /**
  * Redacted, UI-safe metadata summary of a vault entry.
@@ -28,7 +30,9 @@ data class EntryListItem(
     val hasPassword: Boolean = false,
     val historyCount: Int = 0,
     val customFieldCount: Int = 0,
-    val createdEpochSeconds: Long = lastModifiedEpochSeconds
+    val createdEpochSeconds: Long = lastModifiedEpochSeconds,
+    val groupUuid: VaultUuid? = null,
+    val attachmentCount: Int = 0
 )
 
 typealias VaultEntryCardItem = EntryListItem
@@ -42,14 +46,46 @@ data class VaultUiSummary(
     val entryCount: Int,
     val recycleBinCount: Int,
     val groupCount: Int,
-    val entries: List<EntryListItem>
+    val entries: List<EntryListItem>,
+    val rootGroupUuid: VaultUuid? = null,
+    val groups: List<VaultGroupItem> = emptyList()
 ) {
+    fun descendantGroupUuids(groupUuid: VaultUuid): Set<VaultUuid> {
+        if (groups.none { it.uuid == groupUuid }) return setOf(groupUuid)
+        val childrenByParent = groups.groupBy { it.parentUuid }
+        val result = linkedSetOf<VaultUuid>()
+        val queue = ArrayDeque<VaultUuid>()
+        queue.addLast(groupUuid)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (result.add(current)) {
+                childrenByParent[current]?.forEach { child ->
+                    queue.addLast(child.uuid)
+                }
+            }
+        }
+        return result
+    }
+
     fun filterEntries(
         query: String,
-        filter: VaultFilterChip
+        filter: VaultFilterChip,
+        selectedGroupUuid: VaultUuid? = null,
+        includeSubfolders: Boolean = true
     ): List<EntryListItem> {
         val cleanQuery = query.trim()
         val targetCategory = filter.toCategoryOrNull()
+        val allowedGroupUuids = if (filter != VaultFilterChip.RECYCLE_BIN && selectedGroupUuid != null) {
+            if (selectedGroupUuid == rootGroupUuid && includeSubfolders) {
+                null
+            } else if (includeSubfolders) {
+                descendantGroupUuids(selectedGroupUuid)
+            } else {
+                setOf(selectedGroupUuid)
+            }
+        } else {
+            null
+        }
 
         return entries
             .asSequence()
@@ -57,7 +93,9 @@ data class VaultUiSummary(
                 if (filter == VaultFilterChip.RECYCLE_BIN) {
                     item.inRecycleBin
                 } else {
-                    !item.inRecycleBin && (targetCategory == null || item.category == targetCategory)
+                    !item.inRecycleBin &&
+                        (targetCategory == null || item.category == targetCategory) &&
+                        (allowedGroupUuids == null || item.groupUuid in allowedGroupUuids)
                 }
             }
             .filter { item ->
@@ -79,7 +117,7 @@ data class VaultUiSummary(
 
     companion object {
         fun fromVault(vault: Vault): VaultUiSummary {
-            val recycleBinUuid = vault.meta.recycleBinUuid
+            val recycleBinGroupUuids = vault.collectRecycleBinGroupUuids()
             var groupCount = 0
             fun countGroups(group: VaultGroup) {
                 groupCount++
@@ -87,10 +125,59 @@ data class VaultUiSummary(
             }
             countGroups(vault.rootGroup)
 
+            val groupItems = mutableListOf<VaultGroupItem>()
+            fun collectActiveGroups(
+                group: VaultGroup,
+                parentUuid: VaultUuid?,
+                depth: Int,
+                pathSegments: List<String>
+            ): Int {
+                if (group.uuid in recycleBinGroupUuids) return 0
+                val isRoot = (parentUuid == null)
+                val displayName = if (isRoot) {
+                    group.name.ifBlank { vault.meta.databaseName.ifBlank { "Root" } }
+                } else {
+                    group.name.ifBlank { "Untitled Folder" }
+                }
+                val nextSegments = if (isRoot) emptyList() else pathSegments + displayName
+                val pathLabel = if (isRoot) "Root" else nextSegments.joinToString(" / ")
+                val insertIndex = groupItems.size
+                groupItems.add(
+                    VaultGroupItem(
+                        uuid = group.uuid,
+                        parentUuid = parentUuid,
+                        name = displayName,
+                        pathLabel = pathLabel,
+                        depth = depth,
+                        isRoot = isRoot,
+                        isRecycleBin = false,
+                        directEntryCount = group.entries.size,
+                        totalActiveEntryCount = 0
+                    )
+                )
+                var totalCount = group.entries.size
+                for (sub in group.groups) {
+                    totalCount += collectActiveGroups(
+                        group = sub,
+                        parentUuid = group.uuid,
+                        depth = depth + 1,
+                        pathSegments = nextSegments
+                    )
+                }
+                groupItems[insertIndex] = groupItems[insertIndex].copy(totalActiveEntryCount = totalCount)
+                return totalCount
+            }
+            collectActiveGroups(
+                group = vault.rootGroup,
+                parentUuid = null,
+                depth = 0,
+                pathSegments = emptyList()
+            )
+
             val allPairs = vault.rootGroup.allEntriesWithParent()
             var recycleCount = 0
             val items = allPairs.map { (parentUuid, entry) ->
-                val inBin = recycleBinUuid != null && parentUuid == recycleBinUuid
+                val inBin = parentUuid in recycleBinGroupUuids
                 if (inBin) recycleCount++
                 EntryListItem(
                     uuid = entry.uuid,
@@ -99,14 +186,16 @@ data class VaultUiSummary(
                     url = entry.url,
                     category = entry.category,
                     tags = entry.tags,
-                    hasOtp = entry.otpUri != null,
+                    hasOtp = OtpAuthUriParser.hasTotpConfigured(entry),
                     lastModifiedEpochSeconds = entry.times.lastModificationTime,
                     inRecycleBin = inBin,
                     hasNotes = entry.notes.isNotBlank(),
                     hasPassword = entry.password.size > 0,
                     historyCount = entry.history.size,
                     customFieldCount = entry.customFields.size,
-                    createdEpochSeconds = entry.times.creationTime
+                    createdEpochSeconds = entry.times.creationTime,
+                    groupUuid = parentUuid,
+                    attachmentCount = entry.attachmentRefs.size
                 )
             }
 
@@ -116,7 +205,9 @@ data class VaultUiSummary(
                 entryCount = items.size - recycleCount,
                 recycleBinCount = recycleCount,
                 groupCount = groupCount,
-                entries = items
+                entries = items,
+                rootGroupUuid = vault.rootGroup.uuid,
+                groups = groupItems
             )
         }
     }
@@ -143,7 +234,9 @@ sealed interface VaultSessionState {
         val autoLockConfig: AutoLockConfig = AutoLockConfig(),
         val generatorHistory: List<GeneratorHistoryItemSummary> = emptyList(),
         val pendingImport: PendingImportUiState? = null,
-        val vaultRevision: Long = 0L
+        val vaultRevision: Long = 0L,
+        val writeOptions: KdbxWriteOptions = KdbxWriteOptions(),
+        val pendingCsvImport: CsvImportPreviewUiState? = null
     ) : VaultSessionState
 }
 

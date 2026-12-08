@@ -59,4 +59,45 @@ class VaultUiSummaryTest {
             empty.close()
         }
     }
+
+    @Test
+    fun vaultUiSummaryMarksEntriesInsideRecycleBinSubgroupsAsInRecycleBin() {
+        val now = 1_700_000_000L
+        val binUuid = VaultUuid.random()
+        val subUuid = VaultUuid.random()
+        val nestedEntry = VaultEntry(
+            uuid = VaultUuid.random(),
+            times = VaultTimes.now(now),
+            title = "Archived In Subfolder",
+            password = SecretChars.wrapCopy("secret".toCharArray())
+        )
+        val binGroup = com.skal.deadbolt.core.vault.model.VaultGroup(
+            uuid = binUuid,
+            name = "Recycle Bin",
+            groups = listOf(
+                com.skal.deadbolt.core.vault.model.VaultGroup(
+                    uuid = subUuid,
+                    name = "Deleted Folder",
+                    entries = listOf(nestedEntry),
+                    times = VaultTimes.now(now)
+                )
+            ),
+            times = VaultTimes.now(now)
+        )
+        val root = com.skal.deadbolt.core.vault.model.VaultGroup(
+            uuid = VaultUuid.random(),
+            name = "Root",
+            groups = listOf(binGroup),
+            times = VaultTimes.now(now)
+        )
+        Vault(
+            meta = com.skal.deadbolt.core.vault.model.VaultMeta(recycleBinEnabled = true, recycleBinUuid = binUuid),
+            rootGroup = root
+        ).use { vault ->
+            val summary = VaultUiSummary.fromVault(vault)
+            assertEquals(0, summary.entryCount)
+            assertEquals(1, summary.recycleBinCount)
+            assertEquals(true, summary.entries.single().inRecycleBin)
+        }
+    }
 }

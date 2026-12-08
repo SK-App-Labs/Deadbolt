@@ -643,6 +643,166 @@ object DeadboltIcons {
         }
     }
 
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 6.5f)
+                curveTo(3f, 5.4f, 3.9f, 4.5f, 5f, 4.5f)
+                horizontalLineTo(9.5f)
+                lineTo(11.5f, 7f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 7f, 21f, 7.9f, 21f, 9f)
+                verticalLineTo(17.5f)
+                curveTo(21f, 18.6f, 20.1f, 19.5f, 19f, 19.5f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 19.5f, 3f, 18.6f, 3f, 17.5f)
+                close()
+            }
+        }
+    }
+
+    val CreateNewFolder: ImageVector by lazy {
+        icon("CreateNewFolder") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 6.5f)
+                curveTo(3f, 5.4f, 3.9f, 4.5f, 5f, 4.5f)
+                horizontalLineTo(9.5f)
+                lineTo(11.5f, 7f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 7f, 21f, 7.9f, 21f, 9f)
+                verticalLineTo(17.5f)
+                curveTo(21f, 18.6f, 20.1f, 19.5f, 19f, 19.5f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 19.5f, 3f, 18.6f, 3f, 17.5f)
+                close()
+                moveTo(12f, 10.5f)
+                verticalLineTo(16f)
+                moveTo(9.25f, 13.25f)
+                horizontalLineTo(14.75f)
+            }
+        }
+    }
+
+    val DriveFileMove: ImageVector by lazy {
+        icon("DriveFileMove") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 6.5f)
+                curveTo(3f, 5.4f, 3.9f, 4.5f, 5f, 4.5f)
+                horizontalLineTo(9.5f)
+                lineTo(11.5f, 7f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 7f, 21f, 7.9f, 21f, 9f)
+                verticalLineTo(17.5f)
+                curveTo(21f, 18.6f, 20.1f, 19.5f, 19f, 19.5f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 19.5f, 3f, 18.6f, 3f, 17.5f)
+                close()
+                moveTo(9f, 13.25f)
+                horizontalLineTo(15f)
+                moveTo(12.5f, 10.75f)
+                lineTo(15f, 13.25f)
+                lineTo(12.5f, 15.75f)
+            }
+        }
+    }
+
+    val AttachFile: ImageVector by lazy {
+        icon("AttachFile") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(16.5f, 6.5f)
+                verticalLineTo(15f)
+                curveTo(16.5f, 17.5f, 14.5f, 19.5f, 12f, 19.5f)
+                curveTo(9.5f, 19.5f, 7.5f, 17.5f, 7.5f, 15f)
+                verticalLineTo(6.5f)
+                curveTo(7.5f, 4.6f, 9f, 3f, 10.9f, 3f)
+                curveTo(12.8f, 3f, 14.3f, 4.6f, 14.3f, 6.5f)
+                verticalLineTo(14.5f)
+                curveTo(14.3f, 15.7f, 13.3f, 16.7f, 12.1f, 16.7f)
+                curveTo(10.9f, 16.7f, 9.9f, 15.7f, 9.9f, 14.5f)
+                verticalLineTo(7.5f)
+            }
+        }
+    }
+
+    val HealthCheck: ImageVector by lazy {
+        icon("HealthCheck") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 20.5f)
+                curveTo(12f, 20.5f, 4f, 15.3f, 4f, 9.5f)
+                curveTo(4f, 6.6f, 6.2f, 4.5f, 8.9f, 4.5f)
+                curveTo(10.4f, 4.5f, 11.4f, 5.2f, 12f, 6.2f)
+                curveTo(12.6f, 5.2f, 13.6f, 4.5f, 15.1f, 4.5f)
+                curveTo(17.8f, 4.5f, 20f, 6.6f, 20f, 9.5f)
+                curveTo(20f, 15.3f, 12f, 20.5f, 12f, 20.5f)
+                close()
+                moveTo(7.2f, 12f)
+                horizontalLineTo(9.8f)
+                lineTo(11f, 9.6f)
+                lineTo(13f, 14.2f)
+                lineTo(14.3f, 12f)
+                horizontalLineTo(16.8f)
+            }
+        }
+    }
+
+    val Tune: ImageVector by lazy {
+        icon("Tune") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Row 1
+                moveTo(4f, 6.5f)
+                horizontalLineTo(13.5f)
+                moveTo(17.5f, 6.5f)
+                horizontalLineTo(20f)
+                moveTo(15.5f, 4.5f)
+                arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 15.49f, 4.5f)
+                // Row 2
+                moveTo(4f, 12f)
+                horizontalLineTo(7.5f)
+                moveTo(11.5f, 12f)
+                horizontalLineTo(20f)
+                moveTo(9.5f, 10f)
+                arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.49f, 10f)
+                // Row 3
+                moveTo(4f, 17.5f)
+                horizontalLineTo(14.5f)
+                moveTo(18.5f, 17.5f)
+                horizontalLineTo(20f)
+                moveTo(16.5f, 15.5f)
+                arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.49f, 15.5f)
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

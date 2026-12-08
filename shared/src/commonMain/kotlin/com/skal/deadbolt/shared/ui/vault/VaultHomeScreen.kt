@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,7 +67,7 @@ import kotlinx.coroutines.launch
 sealed interface VaultRoute {
     data object List : VaultRoute
     data class Detail(val uuid: VaultUuid) : VaultRoute
-    data class Editor(val uuid: VaultUuid?) : VaultRoute
+    data class Editor(val uuid: VaultUuid?, val initialGroupUuid: VaultUuid? = null) : VaultRoute
 }
 
 @Composable
@@ -85,7 +86,20 @@ fun VaultHomeScreen(
     val scope = rememberCoroutineScope()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var activeFilter by rememberSaveable { mutableStateOf(VaultFilterChip.ALL) }
+    var selectedGroupHex by rememberSaveable { mutableStateOf<String?>(null) }
+    var showFolderManagementSheet by remember { mutableStateOf(false) }
     var showEmptyRecycleBinDialog by remember { mutableStateOf(false) }
+
+    val selectedGroupUuid = remember(unlockedState.vaultSnapshot.groups, selectedGroupHex) {
+        val hex = selectedGroupHex ?: return@remember null
+        unlockedState.vaultSnapshot.groups.firstOrNull { !it.isRoot && it.uuid.toHexString() == hex }?.uuid
+    }
+
+    LaunchedEffect(unlockedState.vaultSnapshot.groups, selectedGroupHex) {
+        if (selectedGroupHex != null && selectedGroupUuid == null) {
+            selectedGroupHex = null
+        }
+    }
 
     // Auto-reset Trash filter back to ALL if the Recycle Bin becomes empty.
     LaunchedEffect(unlockedState.vaultSnapshot.recycleBinCount, activeFilter) {
@@ -94,8 +108,12 @@ fun VaultHomeScreen(
         }
     }
 
-    val filteredEntries = remember(unlockedState.vaultSnapshot, searchQuery, activeFilter) {
-        unlockedState.vaultSnapshot.filterEntries(searchQuery, activeFilter)
+    val filteredEntries = remember(unlockedState.vaultSnapshot, searchQuery, activeFilter, selectedGroupUuid) {
+        unlockedState.vaultSnapshot.filterEntries(
+            query = searchQuery,
+            filter = activeFilter,
+            selectedGroupUuid = selectedGroupUuid
+        )
     }
 
     val isExpanded = widthClass == WindowWidthClass.EXPANDED
@@ -120,6 +138,15 @@ fun VaultHomeScreen(
                         container.autoLockController.onUserInteraction()
                         activeFilter = it
                     },
+                    selectedGroupUuid = selectedGroupUuid,
+                    onSelectGroup = { groupUuid ->
+                        container.autoLockController.onUserInteraction()
+                        selectedGroupHex = groupUuid?.toHexString()
+                    },
+                    onOpenFolderManager = {
+                        container.autoLockController.onUserInteraction()
+                        showFolderManagementSheet = true
+                    },
                     selectedUuid = when (vaultRoute) {
                         is VaultRoute.Detail -> vaultRoute.uuid
                         is VaultRoute.Editor -> vaultRoute.uuid
@@ -131,7 +158,7 @@ fun VaultHomeScreen(
                     },
                     onCreateNewEntry = {
                         container.autoLockController.onUserInteraction()
-                        onNavigate(VaultRoute.Editor(uuid = null))
+                        onNavigate(VaultRoute.Editor(uuid = null, initialGroupUuid = selectedGroupUuid))
                     },
                     onCopyUsername = { uuid ->
                         scope.launch {
@@ -164,7 +191,7 @@ fun VaultHomeScreen(
                     VaultRoute.List -> ExpandedDetailEmptyState(
                         onCreateNewEntry = {
                             container.autoLockController.onUserInteraction()
-                            onNavigate(VaultRoute.Editor(uuid = null))
+                            onNavigate(VaultRoute.Editor(uuid = null, initialGroupUuid = selectedGroupUuid))
                         }
                     )
 
@@ -185,6 +212,8 @@ fun VaultHomeScreen(
                     is VaultRoute.Editor -> EntryEditorScreen(
                         container = container,
                         entryUuid = vaultRoute.uuid,
+                        groups = unlockedState.vaultSnapshot.groups,
+                        initialGroupUuid = vaultRoute.initialGroupUuid,
                         prefillPassword = if (vaultRoute.uuid == null) pendingGeneratedPassword else null,
                         onConsumedPrefillPassword = onConsumePendingGeneratedPassword,
                         onCancel = {
@@ -220,6 +249,15 @@ fun VaultHomeScreen(
                         container.autoLockController.onUserInteraction()
                         activeFilter = it
                     },
+                    selectedGroupUuid = selectedGroupUuid,
+                    onSelectGroup = { groupUuid ->
+                        container.autoLockController.onUserInteraction()
+                        selectedGroupHex = groupUuid?.toHexString()
+                    },
+                    onOpenFolderManager = {
+                        container.autoLockController.onUserInteraction()
+                        showFolderManagementSheet = true
+                    },
                     selectedUuid = null,
                     onSelectEntry = { uuid ->
                         container.autoLockController.onUserInteraction()
@@ -227,7 +265,7 @@ fun VaultHomeScreen(
                     },
                     onCreateNewEntry = {
                         container.autoLockController.onUserInteraction()
-                        onNavigate(VaultRoute.Editor(uuid = null))
+                        onNavigate(VaultRoute.Editor(uuid = null, initialGroupUuid = selectedGroupUuid))
                     },
                     onCopyUsername = { uuid ->
                         scope.launch {
@@ -265,6 +303,8 @@ fun VaultHomeScreen(
                 is VaultRoute.Editor -> EntryEditorScreen(
                     container = container,
                     entryUuid = vaultRoute.uuid,
+                    groups = unlockedState.vaultSnapshot.groups,
+                    initialGroupUuid = vaultRoute.initialGroupUuid,
                     prefillPassword = if (vaultRoute.uuid == null) pendingGeneratedPassword else null,
                     onConsumedPrefillPassword = onConsumePendingGeneratedPassword,
                     onCancel = {
@@ -283,6 +323,22 @@ fun VaultHomeScreen(
                 )
             }
         }
+    }
+
+    if (showFolderManagementSheet) {
+        FolderManagementSheet(
+            container = container,
+            vaultSummary = unlockedState.vaultSnapshot,
+            selectedGroupUuid = selectedGroupUuid,
+            onSelectFolder = { chosenUuid ->
+                selectedGroupHex = chosenUuid?.toHexString()
+                if (activeFilter == VaultFilterChip.RECYCLE_BIN && chosenUuid != null) {
+                    activeFilter = VaultFilterChip.ALL
+                }
+            },
+            onShowMessage = onShowMessage,
+            onDismiss = { showFolderManagementSheet = false }
+        )
     }
 
     if (showEmptyRecycleBinDialog) {
@@ -349,6 +405,9 @@ private fun VaultListPane(
     onSearchQueryChange: (String) -> Unit,
     activeFilter: VaultFilterChip,
     onFilterSelected: (VaultFilterChip) -> Unit,
+    selectedGroupUuid: VaultUuid?,
+    onSelectGroup: (VaultUuid?) -> Unit,
+    onOpenFolderManager: () -> Unit,
     selectedUuid: VaultUuid?,
     onSelectEntry: (VaultUuid) -> Unit,
     onCreateNewEntry: () -> Unit,
@@ -375,6 +434,9 @@ private fun VaultListPane(
             if (snapshot.recycleBinCount > 0) add(VaultFilterChip.RECYCLE_BIN)
         }
     }
+    val customFolders = remember(snapshot.groups) {
+        snapshot.groups.filter { !it.isRoot && !it.isRecycleBin }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -385,13 +447,13 @@ private fun VaultListPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .height(48.dp)
+                    .defaultMinSize(minHeight = 48.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 16.dp, end = 6.dp)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                 ) {
                     Icon(
                         imageVector = DeadboltIcons.Search,
@@ -459,7 +521,67 @@ private fun VaultListPane(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            if (activeFilter != VaultFilterChip.RECYCLE_BIN) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 2.dp)
+                ) {
+                    if (customFolders.isEmpty()) {
+                        FilterChip(
+                            selected = true,
+                            onClick = onOpenFolderManager,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = DeadboltIcons.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("All Folders") }
+                        )
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            item(key = "__all_folders__") {
+                                FilterChip(
+                                    selected = selectedGroupUuid == null,
+                                    onClick = { onSelectGroup(null) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = DeadboltIcons.Folder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("All (${snapshot.entryCount})") }
+                                )
+                            }
+                            items(customFolders, key = { it.uuid.toHexString() }) { folder ->
+                                FilterChip(
+                                    selected = selectedGroupUuid == folder.uuid,
+                                    onClick = { onSelectGroup(folder.uuid) },
+                                    label = { Text("${folder.name} (${folder.totalActiveEntryCount})") }
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onOpenFolderManager) {
+                        Icon(
+                            imageVector = DeadboltIcons.CreateNewFolder,
+                            contentDescription = "Manage folders",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
 
             LazyColumn(
                 contentPadding = PaddingValues(
@@ -621,6 +743,29 @@ private fun VaultEntryCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
+                        }
+                    }
+                    if (item.attachmentCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Icon(
+                                    imageVector = DeadboltIcons.AttachFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${item.attachmentCount}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                     }
                 }

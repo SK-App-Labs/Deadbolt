@@ -1,6 +1,7 @@
 package com.skal.deadbolt.shared.ui.vault
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,9 +58,12 @@ import com.skal.deadbolt.core.generator.strength.PasswordStrengthEvaluator
 import com.skal.deadbolt.core.generator.strength.PasswordStrengthReport
 import com.skal.deadbolt.core.vault.model.EntryCategory
 import com.skal.deadbolt.core.vault.model.VaultUuid
+import com.skal.deadbolt.core.vault.totp.OtpAuthUriParser
+import com.skal.deadbolt.core.vault.totp.OtpParseResult
 import com.skal.deadbolt.shared.di.DeadboltAppContainer
 import com.skal.deadbolt.shared.session.CustomFieldDraft
 import com.skal.deadbolt.shared.session.EntryDraft
+import com.skal.deadbolt.shared.session.VaultGroupItem
 import com.skal.deadbolt.shared.ui.components.DeadboltTextField
 import com.skal.deadbolt.shared.ui.components.EntryCategoryUiRules
 import com.skal.deadbolt.shared.ui.components.ExpandableOptionRow
@@ -104,6 +108,8 @@ private data class CustomFieldSignature(
 fun EntryEditorScreen(
     container: DeadboltAppContainer,
     entryUuid: VaultUuid?,
+    groups: List<VaultGroupItem> = emptyList(),
+    initialGroupUuid: VaultUuid? = null,
     prefillPassword: SecretChars? = null,
     onConsumedPrefillPassword: () -> Unit = {},
     onCancel: () -> Unit,
@@ -117,7 +123,16 @@ fun EntryEditorScreen(
     var isSaving by remember(entryUuid) { mutableStateOf(false) }
     var errorMessage by remember(entryUuid) { mutableStateOf<String?>(null) }
 
+    val defaultCreateGroupUuid = remember(groups, initialGroupUuid) {
+        initialGroupUuid?.takeIf { target -> groups.any { it.uuid == target && !it.isRecycleBin } }
+            ?: groups.firstOrNull { it.isRoot }?.uuid
+    }
+
     var category by remember(entryUuid) { mutableStateOf(EntryCategory.LOGIN) }
+    var selectedGroupUuid by remember(entryUuid, defaultCreateGroupUuid) {
+        mutableStateOf(if (isEditing) null else defaultCreateGroupUuid)
+    }
+    var showFolderPicker by remember(entryUuid) { mutableStateOf(false) }
     var title by remember(entryUuid) { mutableStateOf("") }
     var username by remember(entryUuid) { mutableStateOf("") }
     val passwordState = remember(entryUuid) { TextFieldState() }
@@ -135,6 +150,9 @@ fun EntryEditorScreen(
 
     var baselineHydrated by remember(entryUuid) { mutableStateOf(!isEditing) }
     var initialCategory by remember(entryUuid) { mutableStateOf(EntryCategory.LOGIN) }
+    var initialLoadedGroupUuid by remember(entryUuid, defaultCreateGroupUuid) {
+        mutableStateOf(if (isEditing) null else defaultCreateGroupUuid)
+    }
     var initialTitle by remember(entryUuid) { mutableStateOf("") }
     var initialUsername by remember(entryUuid) { mutableStateOf("") }
     var initialUrl by remember(entryUuid) { mutableStateOf("") }
@@ -159,6 +177,7 @@ fun EntryEditorScreen(
                     val loadedTagsText = meta.tags.joinToString(", ")
 
                     category = loadedCategory
+                    selectedGroupUuid = meta.groupUuid
                     title = meta.title
                     username = meta.username
                     url = meta.url
@@ -166,6 +185,7 @@ fun EntryEditorScreen(
                     tagsText = loadedTagsText
 
                     initialCategory = loadedCategory
+                    initialLoadedGroupUuid = meta.groupUuid
                     initialTitle = meta.title
                     initialUsername = meta.username
                     initialUrl = meta.url
@@ -246,6 +266,7 @@ fun EntryEditorScreen(
 
     val hasUnsavedChanges = baselineHydrated && (
         category != initialCategory ||
+            selectedGroupUuid != initialLoadedGroupUuid ||
             title != initialTitle ||
             username != initialUsername ||
             url != initialUrl ||
@@ -327,6 +348,23 @@ fun EntryEditorScreen(
                 } else {
                     null
                 }
+                if (otpSecret != null) {
+                    val otpError = OtpAuthUriParser.parse(otpSecret).use { parsed ->
+                        when (parsed) {
+                            is OtpParseResult.Valid -> null
+                            OtpParseResult.UnsupportedHotp ->
+                                "Counter-based HOTP links are not supported. Use a time-based TOTP key or otpauth://totp/ link."
+                            is OtpParseResult.Invalid ->
+                                "Invalid 2FA setup key: ${parsed.reason}"
+                        }
+                    }
+                    if (otpError != null) {
+                        passwordSecret.close()
+                        otpSecret.close()
+                        errorMessage = otpError
+                        return@launch
+                    }
+                }
                 val parsedTags = tagsText
                     .split(',', ';')
                     .map { it.trim().removePrefix("#") }
@@ -358,7 +396,8 @@ fun EntryEditorScreen(
                     otpUri = otpSecret,
                     category = category,
                     tags = parsedTags,
-                    customFields = fieldDrafts
+                    customFields = fieldDrafts,
+                    targetGroupUuid = selectedGroupUuid
                 )
 
                 if (entryUuid == null) {
@@ -482,6 +521,57 @@ fun EntryEditorScreen(
                             )
                         }
                     )
+                }
+            }
+
+            if (groups.isNotEmpty()) {
+                val activeFolderItem = remember(groups, selectedGroupUuid) {
+                    groups.firstOrNull { it.uuid == selectedGroupUuid }
+                        ?: groups.firstOrNull { it.isRoot }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isSaving) {
+                            container.autoLockController.onUserInteraction()
+                            showFolderPicker = true
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = DeadboltIcons.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Folder",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = activeFolderItem?.pathLabel ?: "Root",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = DeadboltIcons.ChevronRight,
+                            contentDescription = "Choose folder",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -669,7 +759,7 @@ fun EntryEditorScreen(
                         SecretPasswordField(
                             state = otpState,
                             label = "Two-Factor Code (2FA)",
-                            placeholder = "Paste setup key or QR link",
+                            placeholder = "Paste otpauth:// link or Base32 setup key",
                             enabled = !isSaving,
                             imeAction = ImeAction.Next,
                             wipeOnDispose = false
@@ -852,6 +942,19 @@ fun EntryEditorScreen(
                 }
                 showInlineGenerator = false
             }
+        )
+    }
+
+    if (showFolderPicker) {
+        FolderPickerSheet(
+            groups = groups,
+            selectedGroupUuid = selectedGroupUuid,
+            title = "Select Folder",
+            onSelect = { chosenUuid ->
+                container.autoLockController.onUserInteraction()
+                selectedGroupUuid = chosenUuid
+            },
+            onDismiss = { showFolderPicker = false }
         )
     }
 

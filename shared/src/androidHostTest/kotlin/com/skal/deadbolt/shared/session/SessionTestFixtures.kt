@@ -1,5 +1,6 @@
 package com.skal.deadbolt.shared.session
 
+import com.skal.deadbolt.core.crypto.memory.SecretBytes
 import com.skal.deadbolt.core.crypto.primitives.Argon2Params
 import com.skal.deadbolt.core.crypto.primitives.Argon2Variant
 import com.skal.deadbolt.core.platform.biometrics.BiometricAvailability
@@ -14,6 +15,7 @@ import com.skal.deadbolt.core.platform.security.AutoLockConfig
 import com.skal.deadbolt.core.platform.security.AutoLockController
 import com.skal.deadbolt.core.platform.storage.AppPrivateStorage
 import com.skal.deadbolt.core.platform.storage.AtomicByteStore
+import com.skal.deadbolt.core.platform.storage.AttachmentImportResult
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.platform.storage.DocumentImportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
@@ -166,6 +168,9 @@ internal class TestDocumentBridge : VaultDocumentBridge {
     var lastSuggestedFileName: String? = null
     var nextImportResult: DocumentImportResult = DocumentImportResult.Cancelled
     var nextKeyFileResult: KeyFileImportResult = KeyFileImportResult.Cancelled
+    var nextAttachmentImportResult: AttachmentImportResult = AttachmentImportResult.Cancelled
+    var lastExportedAttachmentName: String? = null
+    var lastExportedAttachmentBytes: ByteArray? = null
     var wasExemptDuringLastCall: Boolean = false
     var autoLockObserver: (() -> Boolean)? = null
 
@@ -190,6 +195,26 @@ internal class TestDocumentBridge : VaultDocumentBridge {
     override suspend fun importKeyFile(maxBytes: Int): KeyFileImportResult {
         wasExemptDuringLastCall = autoLockObserver?.invoke() ?: false
         return nextKeyFileResult
+    }
+
+    override suspend fun importAttachment(maxBytes: Int): AttachmentImportResult {
+        wasExemptDuringLastCall = autoLockObserver?.invoke() ?: false
+        return nextAttachmentImportResult
+    }
+
+    override suspend fun exportAttachment(
+        suggestedFileName: String,
+        payload: SecretBytes
+    ): DocumentExportResult {
+        wasExemptDuringLastCall = autoLockObserver?.invoke() ?: false
+        lastExportedAttachmentBytes?.fill(0)
+        lastExportedAttachmentName = suggestedFileName
+        val copied = payload.useBytes { it.copyOf() }
+        lastExportedAttachmentBytes = copied
+        return DocumentExportResult.Success(
+            displayName = suggestedFileName,
+            bytesWritten = copied.size.toLong()
+        )
     }
 }
 

@@ -19,6 +19,7 @@ import com.skal.deadbolt.core.platform.security.AutoLockController
 import com.skal.deadbolt.core.platform.security.LockReason
 import com.skal.deadbolt.core.platform.storage.AppPrivateStorage
 import com.skal.deadbolt.core.platform.storage.AtomicByteStore
+import com.skal.deadbolt.core.platform.storage.AttachmentImportResult
 import com.skal.deadbolt.core.platform.storage.DocumentExportResult
 import com.skal.deadbolt.core.platform.storage.DocumentImportResult
 import com.skal.deadbolt.core.platform.storage.KeyFileImportResult
@@ -397,6 +398,14 @@ class VaultSessionManagerTest {
 
         override suspend fun importKeyFile(maxBytes: Int): KeyFileImportResult =
             KeyFileImportResult.Cancelled
+
+        override suspend fun importAttachment(maxBytes: Int): AttachmentImportResult =
+            AttachmentImportResult.Cancelled
+
+        override suspend fun exportAttachment(
+            suggestedFileName: String,
+            payload: SecretBytes
+        ): DocumentExportResult = DocumentExportResult.Cancelled
     }
 
     private class FakePdfExporter : EmergencyKitPdfExporter {

@@ -15,6 +15,8 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
+            export(project(":core:crypto"))
+            export(project(":core:platform"))
         }
     }
     android {
@@ -48,10 +50,10 @@ kotlin {
             implementation(libs.compose.uiTooling)
         }
         commonMain.dependencies {
-            implementation(project(":core:crypto"))
+            api(project(":core:crypto"))
             implementation(project(":core:vault"))
             implementation(project(":core:generator"))
-            implementation(project(":core:platform"))
+            api(project(":core:platform"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.compose.runtime)

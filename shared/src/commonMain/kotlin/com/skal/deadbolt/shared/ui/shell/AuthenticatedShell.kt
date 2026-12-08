@@ -54,6 +54,7 @@ import com.skal.deadbolt.shared.session.PendingImportUiState
 import com.skal.deadbolt.shared.session.VaultSessionState
 import com.skal.deadbolt.shared.ui.adaptive.WindowWidthClass
 import com.skal.deadbolt.shared.ui.backup.BackupActionBottomSheet
+import com.skal.deadbolt.shared.ui.backup.CsvImportPreviewSheet
 import com.skal.deadbolt.shared.ui.backup.RemoteBackupUnlockSheet
 import com.skal.deadbolt.shared.ui.backup.VaultDiffMergeScreen
 import com.skal.deadbolt.shared.ui.backup.formatMergeSummaryMessage
@@ -61,6 +62,7 @@ import com.skal.deadbolt.shared.ui.components.ClipboardCountdownBanner
 import com.skal.deadbolt.shared.ui.components.PlatformBackHandler
 import com.skal.deadbolt.shared.ui.generator.GeneratorHistoryBottomSheet
 import com.skal.deadbolt.shared.ui.generator.GeneratorScreen
+import com.skal.deadbolt.shared.ui.health.VaultHealthScreen
 import com.skal.deadbolt.shared.ui.settings.ChangeMasterPasswordScreen
 import com.skal.deadbolt.shared.ui.settings.SettingsScreen
 import com.skal.deadbolt.shared.ui.theme.DeadboltIcons
@@ -92,6 +94,7 @@ fun AuthenticatedShell(
     var showBackupSheet by remember { mutableStateOf(false) }
     var showGeneratorHistorySheet by remember { mutableStateOf(false) }
     var showChangeMasterPassword by remember { mutableStateOf(false) }
+    var showVaultHealth by remember { mutableStateOf(false) }
     var feedbackBannerMessage by remember { mutableStateOf<String?>(null) }
     var pendingGeneratedPassword by remember { mutableStateOf<SecretChars?>(null) }
 
@@ -136,10 +139,14 @@ fun AuthenticatedShell(
         widthClass != WindowWidthClass.EXPANDED &&
             activeTab == AuthenticatedTab.VAULT &&
             vaultRoute !is VaultRoute.List
-    val showShellChrome = !showChangeMasterPassword && !isMergeReviewRoute && !isCompactVaultSubScreen
+    val showShellChrome = !showChangeMasterPassword &&
+        !showVaultHealth &&
+        !isMergeReviewRoute &&
+        !isCompactVaultSubScreen
 
     PlatformBackHandler(
         enabled = !showChangeMasterPassword &&
+            !showVaultHealth &&
             !isMergeReviewRoute &&
             ((activeTab == AuthenticatedTab.VAULT && vaultRoute is VaultRoute.Detail) ||
                 activeTab != AuthenticatedTab.VAULT)
@@ -185,6 +192,20 @@ fun AuthenticatedShell(
                 )
             }
 
+            showVaultHealth -> {
+                VaultHealthScreen(
+                    container = container,
+                    unlockedState = unlockedState,
+                    onBack = { showVaultHealth = false },
+                    onOpenEntry = { uuid ->
+                        showVaultHealth = false
+                        activeTab = AuthenticatedTab.VAULT
+                        vaultRoute = VaultRoute.Detail(uuid)
+                    },
+                    onShowMessage = ::showMessage
+                )
+            }
+
             isCompactVaultSubScreen -> {
                 VaultHomeScreen(
                     container = container,
@@ -226,6 +247,18 @@ fun AuthenticatedShell(
                             actions = {
                                 when (activeTab) {
                                     AuthenticatedTab.VAULT -> {
+                                        IconButton(
+                                            onClick = {
+                                                container.autoLockController.onUserInteraction()
+                                                showVaultHealth = true
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = DeadboltIcons.HealthCheck,
+                                                contentDescription = "Vault Health Audit"
+                                            )
+                                        }
+
                                         val unbacked = unlockedState.backupState.changesSinceLastExport
                                         IconButton(
                                             onClick = {
@@ -384,6 +417,7 @@ fun AuthenticatedShell(
                                     container = container,
                                     unlockedState = unlockedState,
                                     onOpenChangeMasterPassword = { showChangeMasterPassword = true },
+                                    onOpenVaultHealth = { showVaultHealth = true },
                                     onShowMessage = ::showMessage
                                 )
                             }
@@ -475,6 +509,15 @@ fun AuthenticatedShell(
             onCancel = {
                 scope.launch { container.sessionManager.cancelPendingImport() }
             }
+        )
+    }
+
+    unlockedState.pendingCsvImport?.let { csvPreview ->
+        CsvImportPreviewSheet(
+            container = container,
+            unlockedState = unlockedState,
+            preview = csvPreview,
+            onShowMessage = ::showMessage
         )
     }
 }

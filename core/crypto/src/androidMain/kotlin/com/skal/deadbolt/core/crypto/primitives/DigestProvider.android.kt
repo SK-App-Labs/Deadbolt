@@ -27,13 +27,26 @@ private object AndroidDigestProvider : DigestProvider {
         return digest.digest()
     }
 
-    override fun hmacSha256(key: SecretBytes, vararg chunks: ByteArray): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
+    override fun hmacSha1(key: SecretBytes, vararg chunks: ByteArray): ByteArray =
+        computeHmac("HmacSHA1", key, chunks)
+
+    override fun hmacSha256(key: SecretBytes, vararg chunks: ByteArray): ByteArray =
+        computeHmac("HmacSHA256", key, chunks)
+
+    override fun hmacSha512(key: SecretBytes, vararg chunks: ByteArray): ByteArray =
+        computeHmac("HmacSHA512", key, chunks)
+
+    private fun computeHmac(
+        algorithm: String,
+        key: SecretBytes,
+        chunks: Array<out ByteArray>
+    ): ByteArray {
+        val mac = Mac.getInstance(algorithm)
         key.useBytes { keyBytes ->
-            // JCA SecretKeySpec rejects 0-length keys; RFC 2104 pads keys < 64 bytes with zeros,
+            // JCA SecretKeySpec rejects 0-length keys; RFC 2104 pads keys < block size with zeros,
             // so a 1-byte zero key is cryptographically identical to a 0-length key.
             val effectiveKey = if (keyBytes.isEmpty()) ByteArray(1) else keyBytes
-            mac.init(SecretKeySpec(effectiveKey, "HmacSHA256"))
+            mac.init(SecretKeySpec(effectiveKey, algorithm))
         }
         for (chunk in chunks) {
             if (chunk.isNotEmpty()) {

@@ -6,9 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
+import com.skal.deadbolt.core.crypto.memory.ZeroizingByteArrayOutputStream
 import com.skal.deadbolt.core.platform.AndroidActivityHost
 import com.skal.deadbolt.core.platform.security.AutoLockController
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,6 +109,71 @@ class AndroidDocumentBridge(
         }
     }
 
+    override suspend fun importAttachment(maxBytes: Int): AttachmentImportResult {
+        require(maxBytes > 0) { "maxBytes must be positive." }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+
+        val result = launchWithExemption(intent)
+            ?: return AttachmentImportResult.Error("No active Activity available to launch SAF picker.")
+        if (result.resultCode != Activity.RESULT_OK) return AttachmentImportResult.Cancelled
+        val uri = result.data?.data ?: return AttachmentImportResult.Cancelled
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val inputStream = appContext.contentResolver.openInputStream(uri)
+                    ?: return@withContext AttachmentImportResult.Error("Unable to open attachment stream.")
+                val bytes = inputStream.use { readBoundedBytes(it, maxBytes) }
+                    ?: return@withContext AttachmentImportResult.FileTooLarge(maxBytes)
+                if (bytes.isEmpty()) {
+                    return@withContext AttachmentImportResult.Error("Selected attachment file is empty.")
+                }
+
+                val name = resolveDisplayName(uri) ?: "attachment.bin"
+                AttachmentImportResult.Success(displayName = name, bytes = SecretBytes.adopt(bytes))
+            } catch (e: Throwable) {
+                AttachmentImportResult.Error(e.message ?: "Failed to read attachment file.")
+            }
+        }
+    }
+
+    override suspend fun exportAttachment(
+        suggestedFileName: String,
+        payload: SecretBytes
+    ): DocumentExportResult {
+        require(!payload.isDestroyed) { "Attachment payload has already been wiped." }
+        val cleanName = suggestedFileName.trim().ifEmpty { "attachment.bin" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, cleanName)
+        }
+
+        val result = launchWithExemption(intent)
+            ?: return DocumentExportResult.Error("No active Activity available to launch SAF picker.")
+        if (result.resultCode != Activity.RESULT_OK) return DocumentExportResult.Cancelled
+        val uri = result.data?.data ?: return DocumentExportResult.Cancelled
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val written = appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    payload.useBytes { bytes ->
+                        out.write(bytes)
+                        out.flush()
+                        bytes.size.toLong()
+                    }
+                } ?: return@withContext DocumentExportResult.Error("Unable to open SAF output stream.")
+
+                val name = resolveDisplayName(uri) ?: cleanName
+                DocumentExportResult.Success(displayName = name, bytesWritten = written)
+            } catch (e: Throwable) {
+                DocumentExportResult.Error(e.message ?: "Failed to export attachment.")
+            }
+        }
+    }
+
     internal suspend fun launchCreateDocumentWithExemption(
         mimeType: String,
         suggestedFileName: String
@@ -155,19 +220,20 @@ class AndroidDocumentBridge(
 
     private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray? {
         val buffer = ByteArray(8_192)
-        val out = ByteArrayOutputStream()
         var total = 0L
         try {
-            while (true) {
-                val read = input.read(buffer)
-                if (read == -1) break
-                total += read.toLong()
-                if (total > maxBytes.toLong()) {
-                    return null
+            ZeroizingByteArrayOutputStream(minOf(maxBytes, 8_192)).use { out ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read.toLong()
+                    if (total > maxBytes.toLong()) {
+                        return null
+                    }
+                    out.write(buffer, 0, read)
                 }
-                out.write(buffer, 0, read)
+                return out.toByteArray()
             }
-            return out.toByteArray()
         } finally {
             buffer.fill(0)
         }

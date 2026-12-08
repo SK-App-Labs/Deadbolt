@@ -3,6 +3,7 @@ package com.skal.deadbolt.core.vault.model
 import com.skal.deadbolt.core.crypto.memory.SecretBytes
 import com.skal.deadbolt.core.crypto.memory.SecretChars
 import com.skal.deadbolt.core.vault.codec.XmlElement
+import com.skal.deadbolt.core.vault.kdbx.VariantDictionary
 import kotlin.concurrent.Volatile
 
 enum class EntryCategory {
@@ -382,6 +383,58 @@ class VaultGroup(
         return null
     }
 
+    fun findParentGroupUuid(entryUuid: VaultUuid): VaultUuid? {
+        if (entries.any { it.uuid == entryUuid }) return uuid
+        for (sub in groups) {
+            sub.findParentGroupUuid(entryUuid)?.let { return it }
+        }
+        return null
+    }
+
+    fun findGroupParentUuid(targetGroupUuid: VaultUuid): VaultUuid? {
+        if (uuid == targetGroupUuid) return null
+        for (sub in groups) {
+            if (sub.uuid == targetGroupUuid) return uuid
+            sub.findGroupParentUuid(targetGroupUuid)?.let { return it }
+        }
+        return null
+    }
+
+    fun findGroupPath(targetGroupUuid: VaultUuid): List<String>? {
+        if (uuid == targetGroupUuid) return listOf(name)
+        for (sub in groups) {
+            val childPath = sub.findGroupPath(targetGroupUuid)
+            if (childPath != null) return listOf(name) + childPath
+        }
+        return null
+    }
+
+    fun collectSubtreeGroupUuids(): Set<VaultUuid> {
+        val ids = linkedSetOf<VaultUuid>()
+        fun visit(group: VaultGroup) {
+            ids.add(group.uuid)
+            for (sub in group.groups) {
+                visit(sub)
+            }
+        }
+        visit(this)
+        return ids
+    }
+
+    fun collectSubtreeEntryUuids(): Set<VaultUuid> {
+        val ids = linkedSetOf<VaultUuid>()
+        fun visit(group: VaultGroup) {
+            for (entry in group.entries) {
+                ids.add(entry.uuid)
+            }
+            for (sub in group.groups) {
+                visit(sub)
+            }
+        }
+        visit(this)
+        return ids
+    }
+
     override fun close() {
         entries.forEach { it.close() }
         groups.forEach { it.close() }
@@ -424,7 +477,8 @@ class Vault(
     deletedObjects: List<DeletedObject> = emptyList(),
     attachments: Map<String, VaultAttachment> = emptyMap(),
     generatorHistory: List<GeneratorHistoryRecord> = emptyList(),
-    publicCustomData: Map<String, ByteArray> = emptyMap()
+    publicCustomData: Map<String, ByteArray> = emptyMap(),
+    publicCustomDataValues: Map<String, VariantDictionary.VariantValue> = emptyMap()
 ) : AutoCloseable {
 
     @Volatile
@@ -435,8 +489,14 @@ class Vault(
     private val _deletedObjects: List<DeletedObject> = deletedObjects
     private val _attachments: Map<String, VaultAttachment> = attachments
     private val _generatorHistory: List<GeneratorHistoryRecord> = generatorHistory
-    private val _publicCustomData: Map<String, ByteArray> =
-        publicCustomData.mapValues { (_, v) -> v.copyOf() }
+    private val _publicCustomDataValues: Map<String, VariantDictionary.VariantValue> = buildMap {
+        for ((k, v) in publicCustomDataValues) {
+            put(k, v.deepCopy())
+        }
+        for ((k, v) in publicCustomData) {
+            put(k, VariantDictionary.VariantValue.Bytes(v.copyOf()))
+        }
+    }
 
     val isClosed: Boolean
         get() = closed
@@ -471,11 +531,50 @@ class Vault(
             return _generatorHistory
         }
 
+    val publicCustomDataValues: Map<String, VariantDictionary.VariantValue>
+        get() {
+            ensureOpen()
+            return _publicCustomDataValues.mapValues { (_, v) -> v.deepCopy() }
+        }
+
     val publicCustomData: Map<String, ByteArray>
         get() {
             ensureOpen()
-            return _publicCustomData.mapValues { (_, v) -> v.copyOf() }
+            val out = linkedMapOf<String, ByteArray>()
+            for ((k, v) in _publicCustomDataValues) {
+                if (v is VariantDictionary.VariantValue.Bytes) {
+                    out[k] = v.value.copyOf()
+                }
+            }
+            return out
         }
+
+    /**
+     * Returns all group UUIDs belonging to the Recycle Bin subtree (the Recycle Bin itself
+     * plus any nested deleted folders created in KeePassXC / KeePassDX).
+     */
+    fun collectRecycleBinGroupUuids(): Set<VaultUuid> {
+        ensureOpen()
+        val rbUuid = _meta.recycleBinUuid?.takeIf { !it.isZero() } ?: return emptySet()
+        val rbGroup = _rootGroup.findGroup(rbUuid) ?: return setOf(rbUuid)
+        val ids = linkedSetOf<VaultUuid>()
+        fun visit(group: VaultGroup) {
+            ids.add(group.uuid)
+            for (sub in group.groups) {
+                visit(sub)
+            }
+        }
+        visit(rbGroup)
+        return ids
+    }
+
+    fun isGroupInRecycleBin(groupUuid: VaultUuid): Boolean {
+        ensureOpen()
+        val rbUuid = _meta.recycleBinUuid?.takeIf { !it.isZero() } ?: return false
+        if (groupUuid == rbUuid) return true
+        val rbGroup = _rootGroup.findGroup(rbUuid) ?: return false
+        return rbGroup.findGroup(groupUuid) != null
+    }
 
     fun ensureOpen() {
         if (closed) {
@@ -491,7 +590,7 @@ class Vault(
             deletedObjects = _deletedObjects.toList(),
             attachments = _attachments.mapValues { (_, v) -> v.deepCopy() },
             generatorHistory = _generatorHistory.map { it.deepCopy() },
-            publicCustomData = _publicCustomData.mapValues { (_, v) -> v.copyOf() }
+            publicCustomDataValues = _publicCustomDataValues.mapValues { (_, v) -> v.deepCopy() }
         )
     }
 

@@ -6,17 +6,73 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		E10100010000000000000001 /* DeadboltAutoFillExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E10000010000000000000001 /* DeadboltAutoFillExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E10100020000000000000001 /* IosCryptoBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000001 /* IosCryptoBridges.swift */; };
+		E10100030000000000000001 /* IosSecureEnclaveBiometricBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000030000000000000001 /* IosSecureEnclaveBiometricBridge.swift */; };
+		E10100040000000000000001 /* argon2.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000040000000000000001 /* argon2.c */; };
+		E10100050000000000000001 /* core.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000050000000000000001 /* core.c */; };
+		E10100060000000000000001 /* encoding.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000060000000000000001 /* encoding.c */; };
+		E10100070000000000000001 /* ref.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000070000000000000001 /* ref.c */; };
+		E10100080000000000000001 /* thread.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000080000000000000001 /* thread.c */; };
+		E10100090000000000000001 /* blake2b.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000090000000000000001 /* blake2b.c */; };
+		E10100100000000000000001 /* monocypher.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000100000000000000001 /* monocypher.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E10200010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0BD3945B42B26F5C5378D0C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E10500010000000000000001;
+			remoteInfo = DeadboltAutoFillExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E10300010000000000000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E10100010000000000000001 /* DeadboltAutoFillExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		AA0C7F22B3CC8A689BB49988 /* Deadbolt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Deadbolt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000010000000000000001 /* DeadboltAutoFillExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DeadboltAutoFillExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000020000000000000001 /* IosCryptoBridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IosCryptoBridges.swift; path = iosApp/Bridges/IosCryptoBridges.swift; sourceTree = "<group>"; };
+		E10000030000000000000001 /* IosSecureEnclaveBiometricBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IosSecureEnclaveBiometricBridge.swift; path = iosApp/Bridges/IosSecureEnclaveBiometricBridge.swift; sourceTree = "<group>"; };
+		E10000040000000000000001 /* argon2.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = argon2.c; path = iosApp/Vendor/argon2/argon2.c; sourceTree = "<group>"; };
+		E10000050000000000000001 /* core.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = core.c; path = iosApp/Vendor/argon2/core.c; sourceTree = "<group>"; };
+		E10000060000000000000001 /* encoding.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = encoding.c; path = iosApp/Vendor/argon2/encoding.c; sourceTree = "<group>"; };
+		E10000070000000000000001 /* ref.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = ref.c; path = iosApp/Vendor/argon2/ref.c; sourceTree = "<group>"; };
+		E10000080000000000000001 /* thread.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = thread.c; path = iosApp/Vendor/argon2/thread.c; sourceTree = "<group>"; };
+		E10000090000000000000001 /* blake2b.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = blake2b.c; path = iosApp/Vendor/argon2/blake2/blake2b.c; sourceTree = "<group>"; };
+		E10000100000000000000001 /* monocypher.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = monocypher.c; path = iosApp/Vendor/monocypher/monocypher.c; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		3B6B5A6554E9633C05BF43F0 /* Exceptions for "iosApp" folder in "iosApp" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Deadbolt.entitlements,
 				Info.plist,
 			);
 			target = 0C73ECB87B1BC31A43562328 /* iosApp */;
+		};
+		E10400010000000000000001 /* Exceptions for "DeadboltAutoFillExtension" folder in "DeadboltAutoFillExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				DeadboltAutoFillExtension.entitlements,
+				Info.plist,
+			);
+			target = E10500010000000000000001 /* DeadboltAutoFillExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -34,10 +90,25 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
+		E10600010000000000000001 /* DeadboltAutoFillExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				E10400010000000000000001 /* Exceptions for "DeadboltAutoFillExtension" folder in "DeadboltAutoFillExtension" target */,
+			);
+			path = DeadboltAutoFillExtension;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		CC8914B5CA7B27C57FDDEF47 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10700010000000000000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -52,14 +123,33 @@
 			children = (
 				10084CA8D70D0B500F10221F /* Configuration */,
 				007F6E71D389EECB67FF4086 /* iosApp */,
+				E10600010000000000000001 /* DeadboltAutoFillExtension */,
+				E10800010000000000000001 /* ExtensionSharedSources */,
 				F24B2547F5A98AFBB4CAA35F /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		E10800010000000000000001 /* ExtensionSharedSources */ = {
+			isa = PBXGroup;
+			children = (
+				E10000020000000000000001 /* IosCryptoBridges.swift */,
+				E10000030000000000000001 /* IosSecureEnclaveBiometricBridge.swift */,
+				E10000040000000000000001 /* argon2.c */,
+				E10000050000000000000001 /* core.c */,
+				E10000060000000000000001 /* encoding.c */,
+				E10000070000000000000001 /* ref.c */,
+				E10000080000000000000001 /* thread.c */,
+				E10000090000000000000001 /* blake2b.c */,
+				E10000100000000000000001 /* monocypher.c */,
+			);
+			name = ExtensionSharedSources;
 			sourceTree = "<group>";
 		};
 		F24B2547F5A98AFBB4CAA35F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				AA0C7F22B3CC8A689BB49988 /* Deadbolt.app */,
+				E10000010000000000000001 /* DeadboltAutoFillExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -75,10 +165,12 @@
 				6D7E9175BB047A3D83BEA1B6 /* Sources */,
 				CC8914B5CA7B27C57FDDEF47 /* Frameworks */,
 				30096ADC83A875EC14B2D592 /* Resources */,
+				E10300010000000000000001 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E10900010000000000000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				007F6E71D389EECB67FF4086 /* iosApp */,
@@ -89,6 +181,29 @@
 			productName = iosApp;
 			productReference = AA0C7F22B3CC8A689BB49988 /* Deadbolt.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E10500010000000000000001 /* DeadboltAutoFillExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E11200010000000000000001 /* Build configuration list for PBXNativeTarget "DeadboltAutoFillExtension" */;
+			buildPhases = (
+				E11000010000000000000001 /* Compile Kotlin AutoFill Framework */,
+				E11100010000000000000001 /* Sources */,
+				E10700010000000000000001 /* Frameworks */,
+				E11300010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E10600010000000000000001 /* DeadboltAutoFillExtension */,
+			);
+			name = DeadboltAutoFillExtension;
+			packageProductDependencies = (
+			);
+			productName = DeadboltAutoFillExtension;
+			productReference = E10000010000000000000001 /* DeadboltAutoFillExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -101,6 +216,9 @@
 				LastUpgradeCheck = 1620;
 				TargetAttributes = {
 					0C73ECB87B1BC31A43562328 = {
+						CreatedOnToolsVersion = 16.2;
+					};
+					E10500010000000000000001 = {
 						CreatedOnToolsVersion = 16.2;
 					};
 				};
@@ -120,12 +238,20 @@
 			projectRoot = "";
 			targets = (
 				0C73ECB87B1BC31A43562328 /* iosApp */,
+				E10500010000000000000001 /* DeadboltAutoFillExtension */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		30096ADC83A875EC14B2D592 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E11300010000000000000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -154,6 +280,25 @@
 			shellPath = /bin/sh;
 			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/..\"\n./gradlew :shared:embedAndSignAppleFrameworkForXcode\n";
 		};
+		E11000010000000000000001 /* Compile Kotlin AutoFill Framework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Compile Kotlin AutoFill Framework";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/..\"\n./gradlew :core:vault:embedAndSignAppleFrameworkForXcode\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -164,7 +309,31 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E11100010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E10100020000000000000001 /* IosCryptoBridges.swift in Sources */,
+				E10100030000000000000001 /* IosSecureEnclaveBiometricBridge.swift in Sources */,
+				E10100040000000000000001 /* argon2.c in Sources */,
+				E10100050000000000000001 /* core.c in Sources */,
+				E10100060000000000000001 /* encoding.c in Sources */,
+				E10100070000000000000001 /* ref.c in Sources */,
+				E10100080000000000000001 /* thread.c in Sources */,
+				E10100090000000000000001 /* blake2b.c in Sources */,
+				E10100100000000000000001 /* monocypher.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E10900010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E10500010000000000000001 /* DeadboltAutoFillExtension */;
+			targetProxy = E10200010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A9A5BF4ECB81CBDA63AA51A4 /* Debug */ = {
@@ -221,7 +390,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -280,7 +449,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -296,6 +465,7 @@
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = iosApp/Deadbolt.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
@@ -324,6 +494,7 @@
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = iosApp/Deadbolt.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
@@ -346,11 +517,73 @@
 			};
 			name = Release;
 		};
+		E11400010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = DeadboltAutoFillExtension/DeadboltAutoFillExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DeadboltAutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AUTOFILL_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = DeadboltAutoFillExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "AUTOFILL_EXTENSION DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E11500010000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = DeadboltAutoFillExtension/DeadboltAutoFillExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DeadboltAutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AUTOFILL_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = DeadboltAutoFillExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "AUTOFILL_EXTENSION $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		D7301413C4DF4507149BA05D /* Build configuration list for PBXProject "iosApp" */ = {
-			isa = XCConfigurationList;
+			isa = XCBuildConfigurationList;
 			buildConfigurations = (
 				A9A5BF4ECB81CBDA63AA51A4 /* Debug */,
 				6F0F5AFD3D9FFFC1C7780ED1 /* Release */,
@@ -359,10 +592,19 @@
 			defaultConfigurationName = Release;
 		};
 		49A060F94A73F72BBB026677 /* Build configuration list for PBXNativeTarget "iosApp" */ = {
-			isa = XCConfigurationList;
+			isa = XCBuildConfigurationList;
 			buildConfigurations = (
 				FF7B9494AE04D6FCBC9039A7 /* Debug */,
 				829C0E6F07384E7042186DC0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E11200010000000000000001 /* Build configuration list for PBXNativeTarget "DeadboltAutoFillExtension" */ = {
+			isa = XCBuildConfigurationList;
+			buildConfigurations = (
+				E11400010000000000000001 /* Debug */,
+				E11500010000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

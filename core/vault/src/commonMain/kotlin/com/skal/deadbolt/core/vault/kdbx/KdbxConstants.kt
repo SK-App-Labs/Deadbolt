@@ -58,6 +58,8 @@ object KdbxConstants {
         VaultUuid.fromHex("ef636ddf8c29444b91f7a9a403e30a0c")
     val KDF_ARGON2ID_UUID: VaultUuid =
         VaultUuid.fromHex("9e298b1956db4773b23dfc3ec6f0a1e6")
+    val KDF_AES_UUID: VaultUuid =
+        VaultUuid.fromHex("c9d9f39a628a4460bf740d08c18a4fea")
 
     // Argon2 KDF parameter dictionary keys and version
     const val KDF_KEY_UUID: String = "\$UUID"

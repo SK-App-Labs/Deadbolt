@@ -462,14 +462,24 @@ object VaultMerger {
             entriesByGroup.getOrPut(targetGroup) { mutableListOf() }.add(entry)
         }
 
+        val localDeletedByUuid = local.deletedObjects.associate { it.uuid to it.deletionTimeEpochSeconds }
+        val remoteDeletedByUuid = remote.deletedObjects.associate { it.uuid to it.deletionTimeEpochSeconds }
+        val protectedGroupUuids = buildSet {
+            add(local.rootGroup.uuid)
+            localRecycleBinUuid?.let { add(it) }
+        }
+
         val mergedRoot = rebuildMergedGroupTree(
             localGroup = local.rootGroup,
             remoteEquivalentGroup = remote.rootGroup,
             entriesByGroup = entriesByGroup,
-            mapRemoteUuid = ::mapRemoteParentUuid
+            mapRemoteUuid = ::mapRemoteParentUuid,
+            localDeletedByUuid = localDeletedByUuid,
+            remoteDeletedByUuid = remoteDeletedByUuid,
+            protectedGroupUuids = protectedGroupUuids
         )
 
-        // 6. Merge DeletedObjects tombstones (keep latest deletion time; exclude active/resurrected entries)
+        // 6. Merge DeletedObjects tombstones (keep latest deletion time; exclude active/resurrected entries and groups)
         val mergedTombstones = linkedMapOf<VaultUuid, Long>()
         for (del in local.deletedObjects) {
             mergedTombstones[del.uuid] = maxOf(mergedTombstones[del.uuid] ?: Long.MIN_VALUE, del.deletionTimeEpochSeconds)
@@ -477,7 +487,7 @@ object VaultMerger {
         for (del in remote.deletedObjects) {
             mergedTombstones[del.uuid] = maxOf(mergedTombstones[del.uuid] ?: Long.MIN_VALUE, del.deletionTimeEpochSeconds)
         }
-        val activeUuids = resolvedEntries.keys
+        val activeUuids = resolvedEntries.keys + collectAllGroupUuids(mergedRoot)
         val finalDeletedObjects = mergedTombstones
             .filterKeys { it !in activeUuids }
             .map { (uuid, ts) -> DeletedObject(uuid, ts) }
@@ -512,7 +522,7 @@ object VaultMerger {
             deletedObjects = finalDeletedObjects,
             attachments = mergedAttachments,
             generatorHistory = prunedGenHistory,
-            publicCustomData = local.publicCustomData
+            publicCustomDataValues = local.publicCustomDataValues
         )
 
         return MergeResult(
@@ -527,12 +537,8 @@ object VaultMerger {
         )
     }
 
-    private fun isEntryInRecycleBin(vault: Vault, parentUuid: VaultUuid): Boolean {
-        val rbUuid = vault.meta.recycleBinUuid ?: return false
-        if (parentUuid == rbUuid) return true
-        val rbGroup = vault.rootGroup.findGroup(rbUuid) ?: return false
-        return rbGroup.findGroup(parentUuid) != null
-    }
+    private fun isEntryInRecycleBin(vault: Vault, parentUuid: VaultUuid): Boolean =
+        vault.isGroupInRecycleBin(parentUuid)
 
     private fun isAncestorOf(ancestor: VaultEntry, descendant: VaultEntry): Boolean {
         val ancestorSnap = ancestor.toSnapshot()
@@ -707,7 +713,10 @@ object VaultMerger {
         localGroup: VaultGroup,
         remoteEquivalentGroup: VaultGroup?,
         entriesByGroup: Map<VaultUuid, List<VaultEntry>>,
-        mapRemoteUuid: (VaultUuid) -> VaultUuid
+        mapRemoteUuid: (VaultUuid) -> VaultUuid,
+        localDeletedByUuid: Map<VaultUuid, Long>,
+        remoteDeletedByUuid: Map<VaultUuid, Long>,
+        protectedGroupUuids: Set<VaultUuid>
     ): VaultGroup {
         val remoteSubsByMappedUuid = remoteEquivalentGroup?.groups
             ?.associateBy { mapRemoteUuid(it.uuid) }
@@ -718,25 +727,49 @@ object VaultMerger {
 
         for (localSub in localGroup.groups) {
             seenSubUuids.add(localSub.uuid)
-            mergedSubGroups.add(
-                rebuildMergedGroupTree(
-                    localGroup = localSub,
-                    remoteEquivalentGroup = remoteSubsByMappedUuid[localSub.uuid],
-                    entriesByGroup = entriesByGroup,
-                    mapRemoteUuid = mapRemoteUuid
-                )
+            val remoteSub = remoteSubsByMappedUuid[localSub.uuid]
+            val mergedSub = rebuildMergedGroupTree(
+                localGroup = localSub,
+                remoteEquivalentGroup = remoteSub,
+                entriesByGroup = entriesByGroup,
+                mapRemoteUuid = mapRemoteUuid,
+                localDeletedByUuid = localDeletedByUuid,
+                remoteDeletedByUuid = remoteDeletedByUuid,
+                protectedGroupUuids = protectedGroupUuids
             )
+            val remoteDelTime = if (remoteSub == null) remoteDeletedByUuid[localSub.uuid] else null
+            val deletedRemotelyAndEmpty = localSub.uuid !in protectedGroupUuids &&
+                remoteDelTime != null &&
+                localSub.times.lastModificationTime <= remoteDelTime &&
+                mergedSub.entries.isEmpty() &&
+                mergedSub.groups.isEmpty()
+            if (deletedRemotelyAndEmpty) {
+                mergedSub.close()
+            } else {
+                mergedSubGroups.add(mergedSub)
+            }
         }
 
         for ((mappedRemoteUuid, remoteSub) in remoteSubsByMappedUuid) {
             if (mappedRemoteUuid !in seenSubUuids) {
-                mergedSubGroups.add(
-                    copyRemoteGroupSkeleton(
-                        remoteGroup = remoteSub,
-                        entriesByGroup = entriesByGroup,
-                        mapRemoteUuid = mapRemoteUuid
-                    )
+                val copied = copyRemoteGroupSkeleton(
+                    remoteGroup = remoteSub,
+                    entriesByGroup = entriesByGroup,
+                    mapRemoteUuid = mapRemoteUuid,
+                    localDeletedByUuid = localDeletedByUuid,
+                    protectedGroupUuids = protectedGroupUuids
                 )
+                val localDelTime = localDeletedByUuid[mappedRemoteUuid]
+                val deletedLocallyAndEmpty = mappedRemoteUuid !in protectedGroupUuids &&
+                    localDelTime != null &&
+                    remoteSub.times.lastModificationTime <= localDelTime &&
+                    copied.entries.isEmpty() &&
+                    copied.groups.isEmpty()
+                if (deletedLocallyAndEmpty) {
+                    copied.close()
+                } else {
+                    mergedSubGroups.add(copied)
+                }
             }
         }
 
@@ -756,11 +789,32 @@ object VaultMerger {
     private fun copyRemoteGroupSkeleton(
         remoteGroup: VaultGroup,
         entriesByGroup: Map<VaultUuid, List<VaultEntry>>,
-        mapRemoteUuid: (VaultUuid) -> VaultUuid
+        mapRemoteUuid: (VaultUuid) -> VaultUuid,
+        localDeletedByUuid: Map<VaultUuid, Long>,
+        protectedGroupUuids: Set<VaultUuid>
     ): VaultGroup {
         val mappedUuid = mapRemoteUuid(remoteGroup.uuid)
-        val subGroups = remoteGroup.groups.map {
-            copyRemoteGroupSkeleton(it, entriesByGroup, mapRemoteUuid)
+        val subGroups = mutableListOf<VaultGroup>()
+        for (sub in remoteGroup.groups) {
+            val subMappedUuid = mapRemoteUuid(sub.uuid)
+            val copiedSub = copyRemoteGroupSkeleton(
+                remoteGroup = sub,
+                entriesByGroup = entriesByGroup,
+                mapRemoteUuid = mapRemoteUuid,
+                localDeletedByUuid = localDeletedByUuid,
+                protectedGroupUuids = protectedGroupUuids
+            )
+            val localDelTime = localDeletedByUuid[subMappedUuid]
+            val deletedLocallyAndEmpty = subMappedUuid !in protectedGroupUuids &&
+                localDelTime != null &&
+                sub.times.lastModificationTime <= localDelTime &&
+                copiedSub.entries.isEmpty() &&
+                copiedSub.groups.isEmpty()
+            if (deletedLocallyAndEmpty) {
+                copiedSub.close()
+            } else {
+                subGroups.add(copiedSub)
+            }
         }
         return VaultGroup(
             uuid = mappedUuid,

@@ -28,6 +28,17 @@ sealed interface KeyFileImportResult {
     data class Error(val message: String) : KeyFileImportResult
 }
 
+sealed interface AttachmentImportResult {
+    class Success(val displayName: String, val bytes: SecretBytes) : AttachmentImportResult {
+        override fun toString(): String =
+            "AttachmentImportResult.Success(displayName=$displayName, size=${bytes.size}, bytes=REDACTED)"
+    }
+
+    data object Cancelled : AttachmentImportResult
+    data class FileTooLarge(val maxBytes: Int) : AttachmentImportResult
+    data class Error(val message: String) : AttachmentImportResult
+}
+
 /**
  * Zero-permission platform document picker contract (Android SAF / iOS UIDocumentPicker).
  */
@@ -46,8 +57,18 @@ interface VaultDocumentBridge {
         maxBytes: Int = DEFAULT_MAX_KEY_FILE_BYTES
     ): KeyFileImportResult
 
+    suspend fun importAttachment(
+        maxBytes: Int = DEFAULT_MAX_ATTACHMENT_BYTES
+    ): AttachmentImportResult
+
+    suspend fun exportAttachment(
+        suggestedFileName: String,
+        payload: SecretBytes
+    ): DocumentExportResult
+
     companion object {
         const val DEFAULT_MAX_VAULT_BYTES: Int = 64 * 1024 * 1024 // 64 MiB
         const val DEFAULT_MAX_KEY_FILE_BYTES: Int = 1 * 1024 * 1024 // 1 MiB
+        const val DEFAULT_MAX_ATTACHMENT_BYTES: Int = 10 * 1024 * 1024 // 10 MiB
     }
 }

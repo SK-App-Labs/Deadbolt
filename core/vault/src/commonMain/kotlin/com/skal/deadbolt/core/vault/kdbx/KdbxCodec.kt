@@ -69,10 +69,10 @@ class KdbxCodec(
         val innerStreamKey = random.nextSecretBytes(KdbxConstants.INNER_STREAM_KEY_SIZE)
 
         val kdfDictBytes = buildArgon2KdfDictionary(options.kdfParams, kdfSalt).serialize()
-        val publicCustomDataBytes = if (vault.publicCustomData.isNotEmpty()) {
+        val publicCustomDataBytes = if (vault.publicCustomDataValues.isNotEmpty()) {
             VariantDictionary().apply {
-                for ((k, v) in vault.publicCustomData) {
-                    putBytes(k, v)
+                for ((k, v) in vault.publicCustomDataValues) {
+                    putValue(k, v)
                 }
             }.serialize()
         } else {
@@ -306,7 +306,7 @@ class KdbxCodec(
                     xmlText = xmlText,
                     innerStream = innerStream,
                     attachments = innerHeader.attachments,
-                    publicCustomData = header.publicCustomData
+                    publicCustomDataValues = header.publicCustomDataValues
                 )
             } catch (t: Throwable) {
                 innerHeader.attachments.values.forEach { it.close() }
@@ -337,7 +337,7 @@ class KdbxCodec(
         val kdfSalt: ByteArray,
         val kdfPepper: ByteArray,
         val kdfAssocData: ByteArray,
-        val publicCustomData: Map<String, ByteArray>,
+        val publicCustomDataValues: Map<String, VariantDictionary.VariantValue>,
         val cipher: KdbxCipher,
         val compression: KdbxCompression,
         val kdfParams: Argon2Params,
@@ -375,7 +375,7 @@ class KdbxCodec(
         var masterSeed: ByteArray? = null
         var encryptionIv: ByteArray? = null
         var kdfDictBytes: ByteArray? = null
-        var publicCustomData: Map<String, ByteArray> = emptyMap()
+        var publicCustomDataValues: Map<String, VariantDictionary.VariantValue> = emptyMap()
         var foundEnd = false
 
         while (reader.remaining > 0) {
@@ -427,10 +427,17 @@ class KdbxCodec(
                     kdfDictBytes = data
                 }
                 KdbxConstants.HEADER_PUBLIC_CUSTOM_DATA -> {
-                    publicCustomData = VariantDictionary.parse(data).asByteMap()
+                    publicCustomDataValues = VariantDictionary.parse(data).asValueMap()
                 }
                 else -> {
-                    throw VaultFormatException("Unsupported KDBX 4 outer header field ID: $fieldId")
+                    val unsignedId = fieldId.toInt() and 0xFF
+                    if (unsignedId <= KdbxConstants.HEADER_PUBLIC_CUSTOM_DATA.toInt()) {
+                        throw VaultFormatException(
+                            "Unsupported legacy KDBX outer header field ID: $unsignedId (KDBX 4.x required)."
+                        )
+                    }
+                    // Future optional KDBX 4.x outer header extension field: skipped safely while
+                    // remaining covered by headerBytes SHA-256 and Header HMAC verification.
                 }
             }
         }
@@ -491,7 +498,7 @@ class KdbxCodec(
             kdfSalt = parsedKdf.salt,
             kdfPepper = parsedKdf.pepper,
             kdfAssocData = parsedKdf.associatedData,
-            publicCustomData = publicCustomData,
+            publicCustomDataValues = publicCustomDataValues,
             cipher = resolvedCipher,
             compression = resolvedCompression,
             kdfParams = parsedKdf.params,
@@ -532,6 +539,9 @@ class KdbxCodec(
         val variant = when (kdfUuid) {
             KdbxConstants.KDF_ARGON2ID_UUID -> Argon2Variant.ARGON2_ID
             KdbxConstants.KDF_ARGON2D_UUID -> Argon2Variant.ARGON2_D
+            KdbxConstants.KDF_AES_UUID -> throw VaultFormatException(
+                "This vault uses legacy AES-KDF. Open it in KeePassXC, switch Database Settings -> Security -> Key Derivation Function to Argon2id, save, and re-import."
+            )
             else -> throw VaultFormatException("Unsupported KDBX KDF UUID: $kdfUuid (only Argon2id/Argon2d supported).")
         }
 
@@ -688,7 +698,8 @@ class KdbxCodec(
                         attachmentIdx++
                     }
                     else -> {
-                        throw VaultFormatException("Unsupported KDBX 4 inner header field ID: $fieldId")
+                        val skipped = if (len > 0) reader.readBytes(len) else ByteArray(0)
+                        skipped.fill(0)
                     }
                 }
             }

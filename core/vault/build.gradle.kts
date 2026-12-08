@@ -6,8 +6,16 @@ plugins {
 }
 
 kotlin {
-    iosArm64()
-    iosSimulatorArm64()
+    listOf(
+        iosArm64(),
+        iosSimulatorArm64()
+    ).forEach { iosTarget ->
+        iosTarget.binaries.framework {
+            baseName = "DeadboltAutoFillCore"
+            isStatic = true
+            export(project(":core:crypto"))
+        }
+    }
 
     android {
         namespace = "com.skal.deadbolt.core.vault"
@@ -25,7 +33,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":core:crypto"))
+            api(project(":core:crypto"))
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
