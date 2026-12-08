@@ -583,7 +583,7 @@
 
 /* Begin XCConfigurationList section */
 		D7301413C4DF4507149BA05D /* Build configuration list for PBXProject "iosApp" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				A9A5BF4ECB81CBDA63AA51A4 /* Debug */,
 				6F0F5AFD3D9FFFC1C7780ED1 /* Release */,
@@ -592,7 +592,7 @@
 			defaultConfigurationName = Release;
 		};
 		49A060F94A73F72BBB026677 /* Build configuration list for PBXNativeTarget "iosApp" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				FF7B9494AE04D6FCBC9039A7 /* Debug */,
 				829C0E6F07384E7042186DC0 /* Release */,
