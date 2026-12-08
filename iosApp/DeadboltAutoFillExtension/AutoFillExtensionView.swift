@@ -279,11 +279,11 @@ final class AutoFillExtensionSessionModel: ObservableObject {
     }
 
     private func handleOpenResult(_ result: IosAutoFillOpenResult, expectedGeneration: UInt64) {
-        isBusy = false
         guard sessionGeneration == expectedGeneration else {
             (result as? IosAutoFillOpenResult.Success)?.session.close()
             return
         }
+        isBusy = false
         switch result {
         case let success as IosAutoFillOpenResult.Success:
             let opened = success.session

@@ -108,7 +108,7 @@ object AutofillSaveStore {
             }
             entries.put(entry.token, entry)?.close()
         }
-        val remaining = (TTL_MS - (now - entry.createdAtElapsedMs)).coerceAtLeast(100L)
+        val remaining = (TTL_MS - (now - entry.createdAtElapsedMs) + 100L).coerceAtLeast(100L)
         scheduleExpiry(remaining) { expireToken(entry.token) }
         return true
     }

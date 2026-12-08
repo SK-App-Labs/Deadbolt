@@ -132,7 +132,7 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
         ]
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect, format: format)
 
-        let pdfBytes = renderer.pdfData { context in
+        var mutablePdf = renderer.pdfData { context in
             context.beginPage()
             let cg = context.cgContext
 
@@ -261,7 +261,6 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
                 y += 18
             }
         }
-        var mutablePdf = pdfBytes
         defer {
             mutablePdf.withUnsafeMutableBytes { buf in
                 if let base = buf.baseAddress { crypto_wipe(base, buf.count) }
