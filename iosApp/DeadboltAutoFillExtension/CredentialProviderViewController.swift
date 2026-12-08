@@ -28,6 +28,17 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         sessionModel?.closeSession()
     }
 
+    override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
+        // Strict fail-closed policy: never release credentials silently without interactive auth.
+        extensionContext.cancelRequest(
+            withError: NSError(
+                domain: ASExtensionErrorDomain,
+                code: ASExtensionError.userInteractionRequired.rawValue
+            )
+        )
+    }
+
+    @available(iOSApplicationExtension 17.0, *)
     override func provideCredentialWithoutUserInteraction(for credentialRequest: ASCredentialRequest) {
         // Strict fail-closed policy: never release credentials silently without interactive auth.
         extensionContext.cancelRequest(
@@ -43,6 +54,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         presentAutoFillUi(serviceDomain: domain, preselectedEntryUuidHex: nil)
     }
 
+    override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
+        let domain = extractPrimaryDomain(from: [credentialIdentity.serviceIdentifier])
+        presentAutoFillUi(serviceDomain: domain, preselectedEntryUuidHex: credentialIdentity.recordIdentifier)
+    }
+
+    @available(iOSApplicationExtension 17.0, *)
     override func prepareInterfaceToProvideCredential(for credentialRequest: ASCredentialRequest) {
         let identity = credentialRequest.credentialIdentity
         let domain = extractPrimaryDomain(from: [identity.serviceIdentifier])

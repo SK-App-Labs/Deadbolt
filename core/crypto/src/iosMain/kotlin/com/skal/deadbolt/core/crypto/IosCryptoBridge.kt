@@ -61,7 +61,7 @@ interface SwiftCryptoDelegate {
         key: NSMutableData,
         nonce: NSData,
         input: NSMutableData,
-        initialCounter: Int
+        counter: Int
     ): SwiftCryptoResult
 }
 
@@ -232,7 +232,7 @@ object IosCryptoBridge {
                     key = keyData,
                     nonce = nonceData,
                     input = inputData,
-                    initialCounter = initialCounter
+                    counter = initialCounter
                 )
                 resultData = result.data
                 if (result.errorMessage != null || resultData == null) {

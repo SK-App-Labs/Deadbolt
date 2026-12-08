@@ -221,7 +221,7 @@ final class IosNativeCryptoDelegate: NSObject, SwiftCryptoDelegate {
         key: NSMutableData,
         nonce: Data,
         input: NSMutableData,
-        initialCounter: Int32
+        counter: Int32
     ) -> SwiftCryptoResult {
         guard key.length == 32 else {
             return SwiftCryptoResult(
@@ -237,11 +237,11 @@ final class IosNativeCryptoDelegate: NSObject, SwiftCryptoDelegate {
                 errorMessage: "ChaCha20 requires a 12-byte nonce, got \(nonce.count)"
             )
         }
-        guard initialCounter >= 0 else {
+        guard counter >= 0 else {
             return SwiftCryptoResult(
                 data: nil,
                 isAuthFailure: false,
-                errorMessage: "ChaCha20 initialCounter must be non-negative, got \(initialCounter)"
+                errorMessage: "ChaCha20 counter must be non-negative, got \(counter)"
             )
         }
         if input.length == 0 {
@@ -267,7 +267,7 @@ final class IosNativeCryptoDelegate: NSObject, SwiftCryptoDelegate {
                 input.length,
                 keyPtr,
                 noncePtr,
-                UInt32(initialCounter)
+                UInt32(counter)
             )
         }
 
