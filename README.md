@@ -15,6 +15,9 @@
   <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20iOS%2016%2B-0E141B?style=flat" alt="Platform Android 10+ | iOS 16+" />
   <img src="https://img.shields.io/badge/Format-KDBX%204.1%20(KeePassXC)-2E7D32?style=flat" alt="Format KDBX 4.1" />
   <img src="https://img.shields.io/badge/Network-Zero%20Permissions-1565C0?style=flat" alt="Zero Network Permissions" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat" alt="License: GPL-3.0" />
+  </a>
 </p>
 
 ---
@@ -163,3 +166,10 @@ xcodebuild \
 - [RELEASE_VERIFICATION.md](./RELEASE_VERIFICATION.md) — Pre-release physical device QA checklist & post-V1 maintenance playbook
 - [V1_AUDIT_HANDOFF.md](./V1_AUDIT_HANDOFF.md) — V1 pre-release security & completeness audit checklist
 - [AGENTS.md](./AGENTS.md) — Mandatory workspace rules for automated coding agents
+- [LICENSE](./LICENSE) — GNU General Public License v3.0
+
+---
+
+## License
+
+Deadbolt is licensed under the [GNU General Public License v3.0](./LICENSE).
