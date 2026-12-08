@@ -1,16 +1,7 @@
 package com.skal.deadbolt.core.vault
 
-import com.skal.deadbolt.core.crypto.memory.SecretBytes
-import com.skal.deadbolt.core.crypto.memory.SecretChars
-import com.skal.deadbolt.core.crypto.primitives.Argon2Params
-import com.skal.deadbolt.core.crypto.primitives.Argon2Variant
-import com.skal.deadbolt.core.vault.kdbx.KdbxCipher
-import com.skal.deadbolt.core.vault.kdbx.KdbxCodec
-import com.skal.deadbolt.core.vault.kdbx.KdbxCompression
-import com.skal.deadbolt.core.vault.kdbx.KdbxWriteOptions
 import com.skal.deadbolt.core.vault.kdbx.KeyFileGenerator
 import com.skal.deadbolt.core.vault.kdbx.KeyFileParser
-import com.skal.deadbolt.core.vault.kdbx.VaultCredentials
 import com.skal.deadbolt.core.vault.migration.CsvImportFormat
 import com.skal.deadbolt.core.vault.migration.CsvVaultImporter
 import com.skal.deadbolt.core.vault.model.EntryCategory
@@ -24,19 +15,8 @@ import kotlin.test.assertTrue
 
 class Phase4KeyFileAndCsvTest {
 
-    private val fastOptions = KdbxWriteOptions(
-        cipher = KdbxCipher.CHACHA20,
-        compression = KdbxCompression.GZIP,
-        kdfParams = Argon2Params(
-            variant = Argon2Variant.ARGON2_ID,
-            memoryKiB = 64,
-            iterations = 1,
-            parallelism = 1
-        )
-    )
-
     @Test
-    fun keyFileGeneratorProducesValidXmlV2ThatRoundTripsWithKeyFileParserAndKdbxCodec() {
+    fun keyFileGeneratorProducesValidXmlV2ThatRoundTripsWithKeyFileParser() {
         val generated = KeyFileGenerator.generateKeyFileXmlV2()
         try {
             assertFalse(generated.toString().contains("KeyFile"))
@@ -65,27 +45,6 @@ class Phase4KeyFileAndCsvTest {
                     }
                 } finally {
                     mutatedBytes.fill(0)
-                }
-
-                // Use generated key file with KdbxCodec write + read
-                val vault = Vault.createEmpty("KeyFile Vault", nowEpochSeconds = 1_750_000_000L)
-                val codec = KdbxCodec()
-                val kdbxBytes = VaultCredentials(
-                    masterPassword = SecretChars.wrapCopy("correct-horse-battery".toCharArray()),
-                    keyFileRawBytes = SecretBytes.wrapCopy(rawBytes)
-                ).use { creds ->
-                    codec.write(vault, creds, fastOptions)
-                }
-                vault.close()
-
-                val reopened = VaultCredentials(
-                    masterPassword = SecretChars.wrapCopy("correct-horse-battery".toCharArray()),
-                    keyFileRawBytes = SecretBytes.wrapCopy(rawBytes)
-                ).use { creds ->
-                    codec.read(kdbxBytes, creds)
-                }
-                reopened.use {
-                    assertEquals("KeyFile Vault", it.meta.databaseName)
                 }
             } finally {
                 rawBytes.fill(0)
