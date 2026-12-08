@@ -38,7 +38,11 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
 
             let bytesWritten: Int64
             do {
-                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: tempDir,
+                    withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.complete]
+                )
                 try Self.renderPdf(
                     to: tempPdfUrl,
                     vaultName: vaultName,
@@ -50,7 +54,7 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
                 let attrs = try FileManager.default.attributesOfItem(atPath: tempPdfUrl.path)
                 bytesWritten = (attrs[.size] as? NSNumber)?.int64Value ?? 0
             } catch {
-                try? FileManager.default.removeItem(at: tempDir)
+                DeadboltSecureFileWiper.secureRemove(at: tempDir)
                 completion(
                     SwiftDocumentOpResult(
                         status: .error,
@@ -66,7 +70,7 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
 
             DispatchQueue.main.async {
                 guard let self else {
-                    try? FileManager.default.removeItem(at: tempDir)
+                    DeadboltSecureFileWiper.secureRemove(at: tempDir)
                     completion(
                         SwiftDocumentOpResult(
                             status: .error,
@@ -80,7 +84,7 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
                     return
                 }
                 guard let presenter = IosDocumentPickerDelegateImpl.topViewController() else {
-                    try? FileManager.default.removeItem(at: tempDir)
+                    DeadboltSecureFileWiper.secureRemove(at: tempDir)
                     completion(
                         SwiftDocumentOpResult(
                             status: .error,
@@ -128,7 +132,7 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
         ]
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect, format: format)
 
-        try renderer.writePDF(to: url) { context in
+        let pdfBytes = renderer.pdfData { context in
             context.beginPage()
             let cg = context.cgContext
 
@@ -257,6 +261,13 @@ final class IosEmergencyKitPdfDelegateImpl: NSObject, SwiftEmergencyPdfDelegate 
                 y += 18
             }
         }
+        var mutablePdf = pdfBytes
+        defer {
+            mutablePdf.withUnsafeMutableBytes { buf in
+                if let base = buf.baseAddress { crypto_wipe(base, buf.count) }
+            }
+        }
+        try mutablePdf.write(to: url, options: [.atomic, .completeFileProtection])
     }
 }
 
@@ -282,7 +293,7 @@ private final class PdfExportSession: NSObject, UIDocumentPickerDelegate, UIAdap
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        try? FileManager.default.removeItem(at: cleanupDir)
+        DeadboltSecureFileWiper.secureRemove(at: cleanupDir)
         let displayName = urls.first?.lastPathComponent ?? suggestedName
         finish(
             SwiftDocumentOpResult(
@@ -297,12 +308,12 @@ private final class PdfExportSession: NSObject, UIDocumentPickerDelegate, UIAdap
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        try? FileManager.default.removeItem(at: cleanupDir)
+        DeadboltSecureFileWiper.secureRemove(at: cleanupDir)
         finish(SwiftDocumentOpResult(status: .cancelled, displayName: nil, bytesWritten: 0, data: nil, maxBytes: 0, message: nil))
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        try? FileManager.default.removeItem(at: cleanupDir)
+        DeadboltSecureFileWiper.secureRemove(at: cleanupDir)
         finish(SwiftDocumentOpResult(status: .cancelled, displayName: nil, bytesWritten: 0, data: nil, maxBytes: 0, message: nil))
     }
 

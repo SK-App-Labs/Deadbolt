@@ -50,6 +50,8 @@ sealed class OtpParseResult : AutoCloseable {
  */
 object OtpAuthUriParser {
 
+    internal var onDecodedSecretClosedOnFailureForTest: (() -> Unit)? = null
+
     private const val KEEPASSXC_TOTP_SEED = "TOTP Seed"
     private const val KEEPASSXC_TOTP_SETTINGS = "TOTP Settings"
     private const val KEEPASS2_TIMEOTP_SECRET_BASE32 = "TimeOtp-Secret-Base32"
@@ -236,6 +238,7 @@ object OtpAuthUriParser {
         }
 
         var secretBytes: SecretBytes? = null
+        var ownershipTransferred = false
         var algorithm = TotpAlgorithm.SHA1
         var digits = TotpGenerator.DEFAULT_DIGITS
         var period = TotpGenerator.DEFAULT_PERIOD_SECONDS
@@ -291,6 +294,7 @@ object OtpAuthUriParser {
             val resolvedSecret = secretBytes
                 ?: return OtpParseResult.Invalid("otpauth URI is missing required 'secret' parameter.")
 
+            ownershipTransferred = true
             return OtpParseResult.Valid(
                 ParsedTotpConfig(
                     secret = resolvedSecret,
@@ -302,11 +306,14 @@ object OtpAuthUriParser {
                 )
             )
         } catch (_: IllegalArgumentException) {
-            secretBytes?.close()
             return OtpParseResult.Invalid("Invalid Base32 secret inside otpauth URI.")
-        } catch (t: Throwable) {
-            secretBytes?.close()
-            throw t
+        } finally {
+            if (!ownershipTransferred) {
+                secretBytes?.let {
+                    it.close()
+                    onDecodedSecretClosedOnFailureForTest?.invoke()
+                }
+            }
         }
     }
 

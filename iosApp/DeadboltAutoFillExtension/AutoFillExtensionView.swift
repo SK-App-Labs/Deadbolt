@@ -36,6 +36,7 @@ final class AutoFillExtensionSessionModel: ObservableObject {
     @Published var allCandidates: [IosAutoFillCandidate] = []
 
     private var session: IosAutoFillSession?
+    private var sessionGeneration: UInt64 = 0
     private let serviceDomain: String?
     private let preselectedEntryUuidHex: String?
     private let onCompleteCredential: (String, String) -> Void
@@ -111,22 +112,42 @@ final class AutoFillExtensionSessionModel: ObservableObject {
 
         isBusy = true
         errorMessage = nil
+        let expectedGen = sessionGeneration
 
         DeadboltExtensionBiometricUnwrapper.unwrapCompositeKey(
             blobData: blobData,
             reason: "Authenticate to unlock Deadbolt AutoFill"
         ) { [weak self] outcome in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self else {
+                    if case .success(let compositeKeyData) = outcome {
+                        crypto_wipe(compositeKeyData.mutableBytes, compositeKeyData.length)
+                    }
+                    return
+                }
+                guard self.sessionGeneration == expectedGen else {
+                    if case .success(let compositeKeyData) = outcome {
+                        crypto_wipe(compositeKeyData.mutableBytes, compositeKeyData.length)
+                    }
+                    self.isBusy = false
+                    return
+                }
                 switch outcome {
                 case .success(let compositeKeyData):
-                    DispatchQueue.global(qos: .userInitiated).async {
+                    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                        defer {
+                            crypto_wipe(compositeKeyData.mutableBytes, compositeKeyData.length)
+                        }
                         let res = IosAutoFillVaultEngine.shared.openWithBiometricCompositeKey(
                             kdbxData: kdbxData,
                             compositeKeyData: compositeKeyData
                         )
                         DispatchQueue.main.async {
-                            self.handleOpenResult(res)
+                            guard let self else {
+                                (res as? IosAutoFillOpenResult.Success)?.session.close()
+                                return
+                            }
+                            self.handleOpenResult(res, expectedGeneration: expectedGen)
                         }
                     }
                 case .cancelled:
@@ -164,6 +185,7 @@ final class AutoFillExtensionSessionModel: ObservableObject {
 
         isBusy = true
         errorMessage = nil
+        let expectedGen = sessionGeneration
 
         var utf8 = Array(passwordInput.utf8)
         let pwData = NSMutableData(bytes: &utf8, length: utf8.count)
@@ -181,7 +203,11 @@ final class AutoFillExtensionSessionModel: ObservableObject {
                 keyFileData: nil
             )
             DispatchQueue.main.async {
-                self?.handleOpenResult(res)
+                guard let self else {
+                    (res as? IosAutoFillOpenResult.Success)?.session.close()
+                    return
+                }
+                self.handleOpenResult(res, expectedGeneration: expectedGen)
             }
         }
     }
@@ -219,8 +245,10 @@ final class AutoFillExtensionSessionModel: ObservableObject {
     }
 
     func closeSession() {
+        sessionGeneration &+= 1
         session?.close()
         session = nil
+        isBusy = false
         isUnlocked = false
         suggestedCandidates = []
         allCandidates = []
@@ -250,8 +278,12 @@ final class AutoFillExtensionSessionModel: ObservableObject {
         }
     }
 
-    private func handleOpenResult(_ result: IosAutoFillOpenResult) {
+    private func handleOpenResult(_ result: IosAutoFillOpenResult, expectedGeneration: UInt64) {
         isBusy = false
+        guard sessionGeneration == expectedGeneration else {
+            (result as? IosAutoFillOpenResult.Success)?.session.close()
+            return
+        }
         switch result {
         case let success as IosAutoFillOpenResult.Success:
             let opened = success.session

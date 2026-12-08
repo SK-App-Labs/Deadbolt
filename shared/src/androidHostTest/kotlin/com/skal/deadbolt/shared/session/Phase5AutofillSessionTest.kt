@@ -143,4 +143,77 @@ class Phase5AutofillSessionTest {
             appScope.cancel()
         }
     }
+
+    @Test
+    fun certMismatchBlocksAllActiveEntriesReadAutofillFillPayloadAndPinOverwrite() = runTest {
+        val appScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val harness = buildTestHarness(appScope)
+            val manager = harness.container.sessionManager
+            val masterPw = "p0-1-cert-pin-enforcement-master".toCharArray()
+
+            assertTrue(
+                manager.createVault(
+                    vaultName = "Cert Pin Vault",
+                    masterPassword = SecretChars.wrapCopy(masterPw)
+                ).isSuccess
+            )
+
+            val e1UuidHex = manager.saveEntryFromAutofill(
+                title = "Pinned Bank E1",
+                username = "alice@bank.app",
+                password = SecretChars.wrapCopy("BankSecret!1234".toCharArray()),
+                url = "",
+                androidPackageName = "com.bank.app",
+                androidCertSha256 = certAlpha
+            ).getOrThrow()
+
+            // Query with mismatched certificate FF:...
+            val mismatchedQuery = manager.queryAutofillCandidates(
+                packageName = "com.bank.app",
+                packageCertSha256 = certRogue,
+                webDomain = null
+            ).getOrThrow()
+            assertTrue(mismatchedQuery.blockedCandidates.any { it.entryUuidHex == e1UuidHex })
+            assertTrue(mismatchedQuery.candidates.isEmpty())
+            assertFalse(mismatchedQuery.allActiveEntries.any { it.entryUuidHex == e1UuidHex })
+
+            // Direct payload read with mismatched cert fails closed with SecurityException
+            val fillRes = manager.readAutofillFillPayload(
+                entryUuidHex = e1UuidHex,
+                targetPackageName = "com.bank.app",
+                targetPackageCertSha256 = certRogue
+            )
+            assertTrue(fillRes.isFailure)
+            assertTrue(fillRes.exceptionOrNull() is SecurityException)
+
+            // Attempting to overwrite existing pinned cert with FF:... fails closed
+            val pinRes = manager.pinAndroidAppBinding(
+                entryUuidHex = e1UuidHex,
+                packageName = "com.bank.app",
+                certSha256Fingerprint = certRogue
+            )
+            assertTrue(pinRes.isFailure)
+            assertTrue(pinRes.exceptionOrNull() is SecurityException)
+
+            // Original AA:... pin remains intact and allows verified autofill
+            val validQuery = manager.queryAutofillCandidates(
+                packageName = "com.bank.app",
+                packageCertSha256 = certAlpha,
+                webDomain = null
+            ).getOrThrow()
+            assertEquals(1, validQuery.candidates.size)
+            assertEquals(AutofillCertStatus.VERIFIED_PINNED, validQuery.candidates[0].certStatus)
+            val okPayload = manager.readAutofillFillPayload(
+                entryUuidHex = e1UuidHex,
+                targetPackageName = "com.bank.app",
+                targetPackageCertSha256 = certAlpha
+            ).getOrThrow()
+            okPayload.close()
+
+            masterPw.fill('\u0000')
+        } finally {
+            appScope.cancel()
+        }
+    }
 }

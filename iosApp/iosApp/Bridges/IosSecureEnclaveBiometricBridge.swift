@@ -11,14 +11,42 @@ enum DeadboltSecureEnclaveKeychain {
 
     static let eciesAlgorithm: SecKeyAlgorithm = .eciesEncryptionCofactorVariableIVX963SHA256AESGCM
 
-    static var sharedKeychainAccessGroup: String? {
-        guard let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
-              !prefix.isEmpty,
-              !prefix.contains("$(") else {
+    private static let sharedAccessGroupSuffix = "com.skal.deadbolt.shared"
+
+    static let sharedKeychainAccessGroup: String? = {
+        if let infoPrefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
+           !infoPrefix.isEmpty,
+           !infoPrefix.contains("$(") {
+            return "\(infoPrefix)\(sharedAccessGroupSuffix)"
+        }
+        // Probe the real Team/AppIdentifierPrefix from the process's Keychain entitlements.
+        let probeAccount = "com.skal.deadbolt.prefix.probe"
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: probeAccount,
+            kSecAttrService as String: probeAccount,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        var addQuery = baseQuery
+        addQuery[kSecReturnAttributes as String] = true
+        var result: CFTypeRef?
+        var status = SecItemAdd(addQuery as CFDictionary, &result)
+        if status == errSecDuplicateItem {
+            var copyQuery = baseQuery
+            copyQuery[kSecReturnAttributes as String] = true
+            status = SecItemCopyMatching(copyQuery as CFDictionary, &result)
+        }
+        defer { SecItemDelete(baseQuery as CFDictionary) }
+
+        guard status == errSecSuccess,
+              let attrs = result as? [String: Any],
+              let fullGroup = attrs[kSecAttrAccessGroup as String] as? String,
+              let dotIdx = fullGroup.firstIndex(of: ".") else {
             return nil
         }
-        return "\(prefix)com.skal.deadbolt.shared"
-    }
+        let teamPrefix = String(fullGroup[...dotIdx]) // includes trailing '.'
+        return "\(teamPrefix)\(sharedAccessGroupSuffix)"
+    }()
 
     static func applicationTag(for keyAlias: String) -> Data {
         Data("com.skal.deadbolt.biometric.\(keyAlias)".utf8)
@@ -32,7 +60,7 @@ enum DeadboltSecureEnclaveKeychain {
         return queryPrivateKey(tag: tag, authContext: authContext, accessGroup: nil)
     }
 
-    private static func queryPrivateKey(
+    static func queryPrivateKey(
         tag: Data,
         authContext: LAContext?,
         accessGroup: String?
@@ -266,8 +294,18 @@ final class IosSecureEnclaveBiometricDelegate: NSObject, SwiftBiometricDelegate 
         _ = preferStrongBox // iOS uses Secure Enclave whenever hardware is available.
         let tag = DeadboltSecureEnclaveKeychain.applicationTag(for: keyAlias)
 
-        if let existing = DeadboltSecureEnclaveKeychain.loadPrivateKey(tag: tag, authContext: nil),
-           SecKeyCopyPublicKey(existing) != nil {
+        if let sharedGroup = DeadboltSecureEnclaveKeychain.sharedKeychainAccessGroup {
+            if let existingShared = DeadboltSecureEnclaveKeychain.queryPrivateKey(
+                tag: tag,
+                authContext: nil,
+                accessGroup: sharedGroup
+            ), SecKeyCopyPublicKey(existingShared) != nil {
+                return SwiftEnsureKeyResult(tier: .secureEnclave, errorMessage: nil)
+            }
+            // Remove any legacy pre-Phase-6 key outside the shared group so extension & app share one key.
+            deleteKey(keyAlias: keyAlias)
+        } else if let existing = DeadboltSecureEnclaveKeychain.loadPrivateKey(tag: tag, authContext: nil),
+                  SecKeyCopyPublicKey(existing) != nil {
             return SwiftEnsureKeyResult(tier: .secureEnclave, errorMessage: nil)
         }
 

@@ -49,6 +49,7 @@ class DeadboltAutofillService : AutofillService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onDestroy() {
+        AutofillSaveStore.clearAll()
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -235,7 +235,9 @@ private fun AutofillCandidatePickerScreen(
     suspend fun performFill(entryUuidHex: String): String? {
         val payload = container.sessionManager.readAutofillFillPayload(
             entryUuidHex = entryUuidHex,
-            autoCopyTotp = true
+            autoCopyTotp = true,
+            targetPackageName = targetPackage,
+            targetPackageCertSha256 = targetCertSha256
         ).getOrElse { err ->
             return err.message ?: "Unable to read entry credentials."
         }
@@ -373,7 +375,10 @@ private fun AutofillCandidatePickerScreen(
                 }
             }
 
-            if (showAllEntries || qr.candidates.isEmpty()) {
+            val hasOnlyBlocked = qr.candidates.isEmpty() && qr.blockedCandidates.isNotEmpty()
+            val browsingAll = showAllEntries || (qr.candidates.isEmpty() && !hasOnlyBlocked)
+
+            if (browsingAll) {
                 OutlinedTextField(
                     value = searchText,
                     onValueChange = { searchText = it },
@@ -383,12 +388,8 @@ private fun AutofillCandidatePickerScreen(
                 )
             }
 
-            val displayedList = remember(qr, showAllEntries, searchText) {
-                val baseList = if (showAllEntries || qr.candidates.isEmpty()) {
-                    qr.allActiveEntries
-                } else {
-                    qr.candidates
-                }
+            val displayedList = remember(qr, browsingAll, searchText) {
+                val baseList = if (browsingAll) qr.allActiveEntries else qr.candidates
                 val clean = searchText.trim()
                 if (clean.isEmpty()) {
                     baseList
@@ -407,17 +408,17 @@ private fun AutofillCandidatePickerScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (!showAllEntries && qr.candidates.isNotEmpty()) {
+                    text = if (!browsingAll) {
                         "Matching Logins (${displayedList.size})"
                     } else {
-                        "All Vault Entries (${displayedList.size})"
+                        "Other Vault Entries (${displayedList.size})"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (qr.candidates.isNotEmpty()) {
+                if (qr.candidates.isNotEmpty() || hasOnlyBlocked) {
                     TextButton(onClick = { showAllEntries = !showAllEntries }) {
-                        Text(if (showAllEntries) "Show Matches" else "Browse All")
+                        Text(if (showAllEntries) "Hide Other Entries" else "Browse Other Entries")
                     }
                 }
             }

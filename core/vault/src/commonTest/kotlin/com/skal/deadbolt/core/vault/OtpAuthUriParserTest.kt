@@ -94,4 +94,27 @@ class OtpAuthUriParserTest {
             }
         }
     }
+
+    @Test
+    fun invalidParametersAfterSecretAlwaysWipeDecodedSecretBytes() {
+        var wipedCount = 0
+        OtpAuthUriParser.onDecodedSecretClosedOnFailureForTest = { wipedCount++ }
+        try {
+            val invalidUris = listOf(
+                "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&digits=9",
+                "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+                "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&period=5"
+            )
+            invalidUris.forEach { rawUri ->
+                SecretChars.wrapCopy(rawUri.toCharArray()).use { uriChars ->
+                    OtpAuthUriParser.parse(uriChars).use { res ->
+                        assertIs<OtpParseResult.Invalid>(res)
+                    }
+                }
+            }
+            assertEquals(invalidUris.size, wipedCount)
+        } finally {
+            OtpAuthUriParser.onDecodedSecretClosedOnFailureForTest = null
+        }
+    }
 }

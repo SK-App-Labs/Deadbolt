@@ -79,8 +79,17 @@ class AutofillSaveActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        pendingSave?.close()
+        val current = pendingSave
         pendingSave = null
+        if (current != null) {
+            if (isChangingConfigurations && !isFinishing) {
+                if (!AutofillSaveStore.reinsertIfUnexpired(current)) {
+                    current.close()
+                }
+            } else {
+                current.close()
+            }
+        }
         if (::deadboltHost.isInitialized) {
             deadboltHost.detachActivity(this)
         }

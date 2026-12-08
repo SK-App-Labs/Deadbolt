@@ -32,6 +32,7 @@ jobs:
             :core:generator:testAndroidHostTest \
             :core:platform:testAndroidHostTest \
             :shared:testAndroidHostTest \
+            :androidApp:testDebugUnitTest \
             :androidApp:verifyZeroInternetPermission \
             :androidApp:verifyStaticSecurityInvariants \
             :androidApp:assembleDebug \

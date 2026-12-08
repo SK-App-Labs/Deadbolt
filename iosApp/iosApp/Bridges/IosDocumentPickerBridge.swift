@@ -86,7 +86,7 @@ final class IosDocumentPickerDelegateImpl: NSObject, SwiftDocumentDelegate {
             try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
             try payload.write(to: tempFile, options: [.atomic, .completeFileProtection])
         } catch {
-            try? FileManager.default.removeItem(at: tempDir)
+            DeadboltSecureFileWiper.secureRemove(at: tempDir)
             completion(
                 SwiftDocumentOpResult(
                     status: .error,
@@ -183,7 +183,7 @@ private final class PickerSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         switch mode {
         case let .export(suggestedName, bytesWritten, cleanupDir):
-            try? FileManager.default.removeItem(at: cleanupDir)
+            DeadboltSecureFileWiper.secureRemove(at: cleanupDir)
             let pickedName = urls.first?.lastPathComponent ?? suggestedName
             finish(
                 SwiftDocumentOpResult(
@@ -207,7 +207,7 @@ private final class PickerSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
                     if accessed { url.stopAccessingSecurityScopedResource() }
                     let tempPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
                     if url.standardizedFileURL.path.hasPrefix(tempPath) {
-                        try? FileManager.default.removeItem(at: url)
+                        DeadboltSecureFileWiper.secureRemove(at: url)
                     }
                 }
 
@@ -228,7 +228,7 @@ private final class PickerSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
                         return
                     }
 
-                    var raw = try Data(contentsOf: url, options: [.mappedIfSafe])
+                    var raw = try Data(contentsOf: url)
                     defer {
                         raw.withUnsafeMutableBytes { buf in
                             if let base = buf.baseAddress { crypto_wipe(base, buf.count) }
@@ -288,7 +288,7 @@ private final class PickerSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 
     private func cleanupExportIfNeeded() {
         if case let .export(_, _, cleanupDir) = mode {
-            try? FileManager.default.removeItem(at: cleanupDir)
+            DeadboltSecureFileWiper.secureRemove(at: cleanupDir)
         }
     }
 

@@ -20,17 +20,22 @@ import com.skal.deadbolt.core.vault.model.VaultEntry
 import com.skal.deadbolt.core.vault.model.VaultTimes
 import com.skal.deadbolt.core.vault.model.VaultUuid
 import com.skal.deadbolt.core.vault.ops.VaultMutator
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -317,6 +322,67 @@ class Phase4HealthKdfAndMigrationSessionTest {
 
             csvPayload.fill(0)
             bwCsv.fill(0)
+            masterPw.fill('\u0000')
+        } finally {
+            appScope.cancel()
+        }
+    }
+
+    @Test
+    fun pickCsvForImportViaSafClosesSecretBytesWhenCancelledBeforeCryptoDispatcherRuns() = runTest {
+        val deferredCryptoRunnables = mutableListOf<Runnable>()
+        var pauseCryptoDispatch = false
+        val controllableCryptoDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (pauseCryptoDispatch) {
+                    deferredCryptoRunnables.add(block)
+                } else {
+                    block.run()
+                }
+            }
+        }
+
+        val appScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val harness = buildTestHarness(
+                scope = appScope,
+                cryptoDispatcher = controllableCryptoDispatcher
+            )
+            val manager = harness.container.sessionManager
+            val masterPw = "p1-4-cancel-csv-master-pass".toCharArray()
+
+            assertTrue(
+                manager.createVault(
+                    vaultName = "CSV Cancel Vault",
+                    masterPassword = SecretChars.wrapCopy(masterPw)
+                ).isSuccess
+            )
+
+            val csvBytes = "title,url,username,password\nSite,https://site.test,alice,CancelSecret!99\n".encodeToByteArray()
+            val secretBytes = SecretBytes.wrapCopy(csvBytes)
+            csvBytes.fill(0)
+            harness.documents.nextAttachmentImportResult = AttachmentImportResult.Success(
+                displayName = "cancel-test.csv",
+                bytes = secretBytes
+            )
+
+            pauseCryptoDispatch = true
+            val job = launch {
+                manager.pickCsvForImportViaSaf()
+            }
+            // Run up to the point where pickCsvForImportViaSaf dispatches onto controllableCryptoDispatcher
+            advanceUntilIdle()
+            assertEquals(1, deferredCryptoRunnables.size)
+            assertFalse(secretBytes.isDestroyed)
+
+            // Cancel before cryptoDispatcher executes the queued block
+            job.cancel()
+            deferredCryptoRunnables.forEach { it.run() }
+            advanceUntilIdle()
+
+            assertTrue(job.isCancelled)
+            assertTrue(secretBytes.isDestroyed)
+            assertFalse(manager.hasPendingImportSecrets())
             masterPw.fill('\u0000')
         } finally {
             appScope.cancel()

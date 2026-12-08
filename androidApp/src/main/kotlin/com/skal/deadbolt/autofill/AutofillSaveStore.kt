@@ -37,6 +37,14 @@ object AutofillSaveStore {
 
     private val lock = Any()
     private val entries = linkedMapOf<String, PendingAutofillSave>()
+    private val mainHandler: android.os.Handler by lazy {
+        android.os.Handler(android.os.Looper.getMainLooper())
+    }
+
+    internal var elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() }
+    internal var scheduleExpiry: (Long, () -> Unit) -> Unit = { delayMs, action ->
+        mainHandler.postDelayed(action, delayMs)
+    }
 
     fun put(
         username: String,
@@ -45,7 +53,7 @@ object AutofillSaveStore {
         packageCertSha256: String?,
         webDomain: String?
     ): String {
-        val now = SystemClock.elapsedRealtime()
+        val now = elapsedRealtimeProvider()
         val tokenBytes = platformSecureRandom().nextBytes(TOKEN_BYTES)
         val token = try {
             encodeHex(tokenBytes)
@@ -67,15 +75,42 @@ object AutofillSaveStore {
             purgeExpiredLocked(now)
             entries.put(token, entry)?.close()
         }
+        scheduleExpiry(TTL_MS + 100L) { expireToken(token) }
         return token
     }
 
     fun consume(token: String): PendingAutofillSave? {
-        val now = SystemClock.elapsedRealtime()
+        val now = elapsedRealtimeProvider()
         synchronized(lock) {
             purgeExpiredLocked(now)
             return entries.remove(token)
         }
+    }
+
+    fun expireToken(token: String) {
+        val now = elapsedRealtimeProvider()
+        synchronized(lock) {
+            purgeExpiredLocked(now)
+            val entry = entries[token]
+            if (entry != null && now - entry.createdAtElapsedMs >= TTL_MS) {
+                entries.remove(token)?.close()
+            }
+        }
+    }
+
+    fun reinsertIfUnexpired(entry: PendingAutofillSave): Boolean {
+        val now = elapsedRealtimeProvider()
+        synchronized(lock) {
+            purgeExpiredLocked(now)
+            if (entry.password.isDestroyed || now - entry.createdAtElapsedMs >= TTL_MS) {
+                entry.close()
+                return false
+            }
+            entries.put(entry.token, entry)?.close()
+        }
+        val remaining = (TTL_MS - (now - entry.createdAtElapsedMs)).coerceAtLeast(100L)
+        scheduleExpiry(remaining) { expireToken(entry.token) }
+        return true
     }
 
     fun clearAll() {
@@ -84,6 +119,8 @@ object AutofillSaveStore {
             entries.clear()
         }
     }
+
+    internal const val EXPIRY_TTL_MS: Long = TTL_MS
 
     private fun purgeExpiredLocked(nowElapsedMs: Long) {
         val iter = entries.entries.iterator()

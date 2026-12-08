@@ -64,6 +64,7 @@ import com.skal.deadbolt.shared.currentEpochSeconds
 import com.skal.deadbolt.shared.health.VaultHealthAuditor
 import com.skal.deadbolt.shared.health.VaultHealthReport
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1835,10 +1836,8 @@ class VaultSessionManager(
                 var parsedBatch: ParsedCsvBatch? = null
                 try {
                     val batch = withContext(cryptoDispatcher) {
-                        secretBytes.use { bytes ->
-                            bytes.useBytes { raw ->
-                                CsvVaultImporter.parse(raw)
-                            }
+                        secretBytes.useBytes { raw ->
+                            CsvVaultImporter.parse(raw)
                         }
                     }
                     parsedBatch = batch
@@ -1865,11 +1864,14 @@ class VaultSessionManager(
                     }
                     autoLockController.onUserInteraction()
                     Result.success(preview)
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (t: Throwable) {
                     Result.failure(
                         IllegalArgumentException(t.message ?: "Failed to parse CSV file.")
                     )
                 } finally {
+                    secretBytes.close()
                     parsedBatch?.close()
                 }
             }
@@ -1965,23 +1967,28 @@ class VaultSessionManager(
             )
         )
 
+        val blockedUuids = matchResult.blockedCandidates.map { it.entryUuid }.toHashSet()
+        val matchedStatusByUuid = matchResult.candidates.associate { it.entryUuid to it }
+
         val recycleBinGroupUuids = vault.collectRecycleBinGroupUuids()
         val allActiveEntries = vault.rootGroup.allEntriesWithParent()
             .asSequence()
             .filter { (parentUuid, entry) ->
                 parentUuid !in recycleBinGroupUuids &&
+                    entry.uuid !in blockedUuids &&
                     (entry.password.size > 0 || entry.username.isNotBlank() || OtpAuthUriParser.hasTotpConfigured(entry))
             }
             .map { (_, entry) ->
-                AutofillCandidateSummary(
-                    entryUuidHex = entry.uuid.toHyphenatedString(),
-                    title = entry.title.ifBlank { "Untitled Entry" },
-                    username = entry.username,
-                    url = entry.url,
-                    hasPassword = entry.password.size > 0,
-                    hasTotp = OtpAuthUriParser.hasTotpConfigured(entry),
-                    certStatus = AutofillCertStatus.NOT_APPLICABLE
-                )
+                matchedStatusByUuid[entry.uuid]?.let(::toCandidateSummary)
+                    ?: AutofillCandidateSummary(
+                        entryUuidHex = entry.uuid.toHyphenatedString(),
+                        title = entry.title.ifBlank { "Untitled Entry" },
+                        username = entry.username,
+                        url = entry.url,
+                        hasPassword = entry.password.size > 0,
+                        hasTotp = OtpAuthUriParser.hasTotpConfigured(entry),
+                        certStatus = AutofillCertStatus.NOT_APPLICABLE
+                    )
             }
             .sortedBy { it.title.lowercase() }
             .toList()
@@ -1998,7 +2005,9 @@ class VaultSessionManager(
 
     suspend fun readAutofillFillPayload(
         entryUuidHex: String,
-        autoCopyTotp: Boolean = true
+        autoCopyTotp: Boolean = true,
+        targetPackageName: String? = null,
+        targetPackageCertSha256: String? = null
     ): Result<AutofillFillPayload> = sessionMutex.withLock {
         val vault = activeVault
             ?: return@withLock Result.failure(IllegalStateException("Vault is locked."))
@@ -2010,6 +2019,29 @@ class VaultSessionManager(
         val parentGroupUuid = vault.rootGroup.findParentGroupUuid(entryUuid)
         if (parentGroupUuid != null && vault.isGroupInRecycleBin(parentGroupUuid)) {
             return@withLock Result.failure(IllegalStateException("Cannot autofill an entry in Trash."))
+        }
+
+        // CRITICAL SECURITY GATE: Fail closed if the target Android package has a pinned
+        // signing certificate on this entry that does not match the live APK certificate.
+        val cleanPkg = targetPackageName?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPkg != null) {
+            val matchingBindings = entry.androidBindings.filter { it.packageName == cleanPkg }
+            val pinnedNorms = matchingBindings
+                .mapNotNull { it.certSha256Fingerprint }
+                .map { AutofillMatcher.normalizeCertFingerprint(it) }
+                .filter { it.isNotEmpty() }
+            if (pinnedNorms.isNotEmpty()) {
+                val actualNorm = targetPackageCertSha256
+                    ?.let { AutofillMatcher.normalizeCertFingerprint(it) }
+                    ?.takeIf { it.isNotEmpty() }
+                if (actualNorm == null || actualNorm !in pinnedNorms) {
+                    return@withLock Result.failure(
+                        SecurityException(
+                            "Blocked: Android app signing certificate mismatch for $cleanPkg."
+                        )
+                    )
+                }
+            }
         }
 
         val passwordCopy = SecretChars.adopt(entry.password.copyChars())
@@ -2129,15 +2161,28 @@ class VaultSessionManager(
         val entryUuid = runCatching { VaultUuid.fromHex(entryUuidHex) }.getOrNull()
             ?: return Result.failure(IllegalArgumentException("Invalid entry UUID."))
 
-        val formattedCert = certSha256Fingerprint
+        val normalizedIncoming = certSha256Fingerprint
             ?.let { AutofillMatcher.normalizeCertFingerprint(it) }
             ?.takeIf { it.isNotEmpty() }
+        val formattedCert = normalizedIncoming
             ?.let { AutofillMatcher.formatCertFingerprintColonHex(it) }
 
         val now = clockEpochSeconds()
         val res = mutateAndSave { vault ->
             VaultMutator.updateEntry(vault, entryUuid, nowEpochSeconds = now) { existingCopy ->
                 existingCopy.use { base ->
+                    val existingPinnedNorms = base.androidBindings
+                        .filter { it.packageName == cleanPkg }
+                        .mapNotNull { it.certSha256Fingerprint }
+                        .map { AutofillMatcher.normalizeCertFingerprint(it) }
+                        .filter { it.isNotEmpty() }
+                    if (existingPinnedNorms.isNotEmpty() &&
+                        (normalizedIncoming == null || normalizedIncoming !in existingPinnedNorms)
+                    ) {
+                        throw SecurityException(
+                            "Cannot overwrite an existing pinned APK certificate for $cleanPkg during Autofill."
+                        )
+                    }
                     val updatedBindings = base.androidBindings
                         .filterNot { it.packageName == cleanPkg } +
                         AndroidAppBinding(
