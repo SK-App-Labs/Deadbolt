@@ -33,10 +33,10 @@ Each GitHub Release includes `Deadbolt-v<version>.apk`, `Deadbolt-v<version>.aab
 
 ```bash
 # Verify file checksums
-sha256sum -c Deadbolt-v1.0.0-checksums.sha256
+sha256sum -c Deadbolt-v1.0.1-checksums.sha256
 
 # Verify APK signing certificate
-apksigner verify --print-certs Deadbolt-v1.0.0.apk
+apksigner verify --print-certs Deadbolt-v1.0.1.apk
 ```
 
 ## Supported Versions

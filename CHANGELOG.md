@@ -5,6 +5,14 @@ All notable changes to **Deadbolt** (`com.skal.deadbolt`) will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-10
+
+Patch release (`versionCode = 2`, `versionName = "1.0.1"`) adding in-app GPL-3.0 licensing & copyright attribution and updated project documentation.
+
+### Added
+- **In-App License & Copyright Notice:** Added **License & Copyright** (`Copyright (C) 2026 Sivasubramanian Kubendiran (SKAL Studios)`, `GPL-3.0-or-later`, warranty disclaimer) inside the Settings **About & Security Verification** sheet.
+- **Source & Documentation Updates:** Added `SPDX-License-Identifier: GPL-3.0-or-later` copyright headers across module contracts and Android/iOS entrypoints, and updated `ARCHITECTURE.md`, `README.md`, `SECURITY.md`, and `RELEASE_VERIFICATION.md` to reflect the V1 architecture and release pipeline.
+
 ## [1.0.0] - 2026-12-10
 
 First V1 public release for Android (`versionCode = 1`, `versionName = "1.0.0"`) and feature-complete release-hardened codebase for Android & iOS.

@@ -33,10 +33,10 @@ Deadbolt (`com.skal.deadbolt`) is a zero-account, zero-telemetry, zero-network p
 
 ## Download
 
-- **Android APK (Direct Install):** Download `Deadbolt-v1.0.0.apk` (and optionally `Deadbolt-v1.0.0.aab` + `Deadbolt-v1.0.0-checksums.sha256`) from [GitHub Releases](https://github.com/SK-App-Labs/Deadbolt/releases).
+- **Android APK (Direct Install):** Download `Deadbolt-v1.0.1.apk` (and optionally `Deadbolt-v1.0.1.aab` + `Deadbolt-v1.0.1-checksums.sha256`) from [GitHub Releases](https://github.com/SK-App-Labs/Deadbolt/releases).
 - **Verify integrity** before installing:
   ```bash
-  sha256sum -c Deadbolt-v1.0.0-checksums.sha256
+  sha256sum -c Deadbolt-v1.0.1-checksums.sha256
   ```
 
 ---
