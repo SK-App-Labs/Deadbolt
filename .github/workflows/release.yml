@@ -39,7 +39,7 @@ jobs:
             echo "::error::Missing signing secrets. Set DEADBOLT_KEYSTORE_BASE64, DEADBOLT_KEYSTORE_PASSWORD, DEADBOLT_KEY_ALIAS, and DEADBOLT_KEY_PASSWORD in GitHub Repository Secrets."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/deadbolt-release.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/deadbolt-release.keystore"
 
       - name: Run Tests, Security Gates & Build Signed Release APK/AAB
         env:
