@@ -15,6 +15,9 @@
   <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20iOS%2016%2B-0E141B?style=flat" alt="Platform Android 10+ | iOS 16+" />
   <img src="https://img.shields.io/badge/Format-KDBX%204.1%20(KeePassXC)-2E7D32?style=flat" alt="Format KDBX 4.1" />
   <img src="https://img.shields.io/badge/Network-Zero%20Permissions-1565C0?style=flat" alt="Zero Network Permissions" />
+  <a href="https://github.com/SK-App-Labs/Deadbolt/releases">
+    <img src="https://img.shields.io/github/v/release/SK-App-Labs/Deadbolt?label=Release&color=2E7D32&style=flat" alt="GitHub Release" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat" alt="License: GPL-3.0" />
   </a>
@@ -25,6 +28,16 @@
 Deadbolt (`com.skal.deadbolt`) is a zero-account, zero-telemetry, zero-network password manager. Your encrypted vault lives locally in standard **KDBX 4.1** format — interoperable with desktop clients like KeePassXC — and never touches a Deadbolt server, analytics SDK, or background socket.
 
 > **Status:** V1.0.0 feature-complete and release-hardened (Phases 1–7 + pre-release P0/P1 security audit).
+
+---
+
+## Download
+
+- **Android APK:** Download the latest signed release APK and SHA-256 checksums from [GitHub Releases](https://github.com/SK-App-Labs/Deadbolt/releases).
+- **Verify integrity** before installing:
+  ```bash
+  sha256sum -c Deadbolt-v1.0.0-checksums.sha256
+  ```
 
 ---
 
@@ -133,6 +146,7 @@ Run the full verification suite (matches CI):
   export DEADBOLT_KEY_PASSWORD=...
   ./gradlew :androidApp:assembleRelease
   ```
+- **Automated GitHub Releases ([`release.yml`](.github/workflows/release.yml)):** Pushing a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) runs all tests and static security gates, builds the signed APK/AAB using repository secrets (`DEADBOLT_KEYSTORE_BASE64`, `DEADBOLT_KEYSTORE_PASSWORD`, `DEADBOLT_KEY_ALIAS`, `DEADBOLT_KEY_PASSWORD`), generates SHA-256 checksums, and attaches them to the GitHub Release.
 
 ### iOS Simulator Tests, Headless Framework Check & Xcode Build (macOS)
 
