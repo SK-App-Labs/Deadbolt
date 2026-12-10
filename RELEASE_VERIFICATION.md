@@ -18,3 +18,8 @@ Scope is frozen. Only the following routine maintenance tasks are performed goin
    - Static security invariants gate (`verifyStaticSecurityInvariants`)
    - All 5 module Android host + iOS simulator test suites
    - KeePassXC KDBX 4.1 bidirectional round-trip check on every crypto/vault touch
+
+## 3. Automated Release Distribution (`.github/workflows/release.yml`)
+- **Trigger:** Push a `v*` tag (e.g., `git tag -a v1.0.1 -m "Release v1.0.1" && git push origin v1.0.1`) or manually trigger `workflow_dispatch` with a tag input.
+- **Required GitHub Repository Secrets:** `DEADBOLT_KEYSTORE_BASE64`, `DEADBOLT_KEYSTORE_PASSWORD`, `DEADBOLT_KEY_ALIAS`, `DEADBOLT_KEY_PASSWORD`. (Keystore files and passwords are never committed to Git; temporary runner keystore files are wiped in `if: always()`).
+- **Published Artifacts:** `Deadbolt-<tag>.apk` (verified with `apksigner verify --print-certs`), `Deadbolt-<tag>.aab`, and `Deadbolt-<tag>-checksums.sha256` attached to the GitHub Release.

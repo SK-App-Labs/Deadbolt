@@ -5,9 +5,9 @@ All notable changes to **Deadbolt** (`com.skal.deadbolt`) will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - 2026-12-08
+## [1.0.0] - 2026-12-10
 
-First V1 feature-complete and release-hardened milestone for Android and iOS (`versionCode = 1`, `versionName = "1.0.0"`).
+First V1 public release for Android (`versionCode = 1`, `versionName = "1.0.0"`) and feature-complete release-hardened codebase for Android & iOS.
 
 ### Added
 - **KDBX 4.1 Interop & Live RFC 6238 TOTP (Phase 1):** Added HMAC-SHA-1/SHA-512 digest support, `ZeroizingByteArrayOutputStream`, zero-String `Base32Codec`, `TotpGenerator`, `OtpAuthUriParser` (including KeePassXC `TOTP Seed` and KeePass 2.x `TimeOtp-*` fields), `VariantDictionary` type preservation, nested Recycle Bin purge with `DeletedObject` tombstones, live TOTP countdown UI, and ephemeral OTP copy.
@@ -16,7 +16,8 @@ First V1 feature-complete and release-hardened milestone for Android and iOS (`v
 - **Offline Health Audit, `.keyx` Generator, KDF Tuning & CSV Migration (Phase 4):** Added 100% offline `VaultHealthAuditor` (CSPRNG-salted SHA-256 duplicate detection, weak/stale/expired/missing-2FA checks), KeePass XML v2.0 `KeyFileGenerator`, streaming zero-String `CsvVaultImporter` (KeePassXC/Bitwarden/1Password/Chrome/Generic), KDF/cipher preservation across unlocks, and in-app KDF benchmarking.
 - **Android `AutofillService`, Inline Suggestions & APK Cert Pinning (Phase 5):** Added `DeadboltAutofillService`, Gboard inline suggestion support (`androidx.autofill`), process-local CSPRNG-tokenized `AutofillSaveStore`, `AutofillAuthActivity` & `AutofillSaveActivity` (`FLAG_SECURE`), `AndroidApkSignatureVerifier`, `TrustedBrowsers` WebView spoof protection, and `AutofillMatcher` SHA-256 app certificate pinning.
 - **iOS AutoFill Extension & App Group (Phase 6):** Exported headless static `DeadboltAutoFillCore.framework` (`IosAutoFillVaultEngine` with 48 MiB KDF RAM guardrail), migrated `IosPrivateStorage` to App Group `group.com.skal.deadbolt`, added shared Keychain Access Group support, implemented `DeadboltAutoFillExtension` (`CredentialProviderViewController`), and wired QuickType sync (`DeadboltQuickTypeSync.swift`).
-- **Release Hardening, Static Security Gates & CI (Phase 7):** Configured R8 full-mode shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`) keeping only lightweight `org.bouncycastle.crypto.*` classes, F-Droid-ready packaging (`dependenciesInfo` disabled), env-var release signing, Configuration-Cache-safe `verifyStaticSecurityInvariants` Gradle gate, accessibility & 200% font-scale semantics, GitHub Actions CI (`deadbolt-ci.yml`), `RELEASE_VERIFICATION.md`, and `V1_AUDIT_HANDOFF.md`.
+- **Release Hardening, Static Security Gates & CI/CD (Phase 7):** Configured R8 full-mode shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`) keeping only lightweight `org.bouncycastle.crypto.*` classes, F-Droid-ready packaging (`dependenciesInfo` disabled), env-var release signing, Configuration-Cache-safe `verifyStaticSecurityInvariants` Gradle gate, accessibility & 200% font-scale semantics, GitHub Actions CI (`deadbolt-ci.yml`), automated signed APK/AAB + SHA-256 GitHub Release workflow (`release.yml`), GPL-3.0 `LICENSE`, `SECURITY.md`, `RELEASE_VERIFICATION.md`, and `V1_AUDIT_HANDOFF.md`.
+- **iOS Xcode & Simulator CI Compatibility:** Fixed `XCConfigurationList` object types in `iosApp.xcodeproj/project.pbxproj`, resolved `SwiftCryptoDelegate.xorChaCha20` selector ambiguity, added iOS 16 `ASPasswordCredentialIdentity` availability guards in `CredentialProviderViewController.swift`, and moved `KdbxCodec`-dependent vault tests to `androidHostTest`.
 
 ### Security
 - Enforced fail-closed Android APK certificate pinning across `queryAutofillCandidates`, `readAutofillFillPayload`, `pinAndroidAppBinding`, and `AutofillScreens` (blocking mismatched apps from `allActiveEntries`, payload reads, and pin overwrites).

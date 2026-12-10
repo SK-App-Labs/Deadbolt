@@ -33,7 +33,7 @@ Deadbolt (`com.skal.deadbolt`) is a zero-account, zero-telemetry, zero-network p
 
 ## Download
 
-- **Android APK:** Download the latest signed release APK and SHA-256 checksums from [GitHub Releases](https://github.com/SK-App-Labs/Deadbolt/releases).
+- **Android APK (Direct Install):** Download `Deadbolt-v1.0.0.apk` (and optionally `Deadbolt-v1.0.0.aab` + `Deadbolt-v1.0.0-checksums.sha256`) from [GitHub Releases](https://github.com/SK-App-Labs/Deadbolt/releases).
 - **Verify integrity** before installing:
   ```bash
   sha256sum -c Deadbolt-v1.0.0-checksums.sha256
@@ -138,7 +138,7 @@ Run the full verification suite (matches CI):
 ```
 
 - **Reproducible / F-Droid-Ready Release Packaging:** `androidApp` disables Play dependency metadata (`dependenciesInfo { includeInApk = false; includeInBundle = false }`), enables R8 full-mode shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`), strips `Log.v/d/i`, and keeps only the audited `org.bouncycastle.crypto.*` classes.
-- **Release Signing (Environment Variables Only):** Never commit keystores or passwords. Provide signing credentials via environment variables when building a signed release:
+- **Release Signing (Environment Variables Only — Fork-Friendly):** Never commit keystores or passwords. Without `DEADBOLT_KEYSTORE_PATH` set, `:androidApp:assembleRelease` builds an unsigned APK. To sign locally (including on forks, using your own keystore), set:
   ```bash
   export DEADBOLT_KEYSTORE_PATH=/path/to/release.keystore
   export DEADBOLT_KEYSTORE_PASSWORD=...
@@ -146,7 +146,7 @@ Run the full verification suite (matches CI):
   export DEADBOLT_KEY_PASSWORD=...
   ./gradlew :androidApp:assembleRelease
   ```
-- **Automated GitHub Releases ([`release.yml`](.github/workflows/release.yml)):** Pushing a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) runs all tests and static security gates, builds the signed APK/AAB using repository secrets (`DEADBOLT_KEYSTORE_BASE64`, `DEADBOLT_KEYSTORE_PASSWORD`, `DEADBOLT_KEY_ALIAS`, `DEADBOLT_KEY_PASSWORD`), generates SHA-256 checksums, and attaches them to the GitHub Release.
+- **Automated GitHub Releases ([`release.yml`](.github/workflows/release.yml)):** Pushing a `v*` tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) or dispatching the workflow runs all tests and static security gates, builds and verifies the signed APK/AAB using repository secrets (`DEADBOLT_KEYSTORE_BASE64`, `DEADBOLT_KEYSTORE_PASSWORD`, `DEADBOLT_KEY_ALIAS`, `DEADBOLT_KEY_PASSWORD`), generates SHA-256 checksums, and attaches `Deadbolt-<tag>.apk`, `Deadbolt-<tag>.aab`, and `Deadbolt-<tag>-checksums.sha256` to the GitHub Release. Fork maintainers can publish signed releases from their own fork simply by adding those four secrets in their fork's repository settings.
 
 ### iOS Simulator Tests, Headless Framework Check & Xcode Build (macOS)
 
@@ -186,4 +186,6 @@ xcodebuild \
 
 ## License
 
-Deadbolt is licensed under the [GNU General Public License v3.0](./LICENSE).
+Copyright (C) 2026 Sivasubramanian Kubendiran (SKAL Studios)
+
+Deadbolt is licensed under the [GNU General Public License v3.0](./LICENSE) (`GPL-3.0-or-later`).

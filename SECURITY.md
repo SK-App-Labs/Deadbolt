@@ -27,6 +27,18 @@ Anyone auditing or building Deadbolt from source can verify these invariants loc
 
 These gates inspect the merged Android manifest XML, scan production Kotlin & Swift sources for banned PRNGs/network APIs and missing `FLAG_SECURE`, and verify that headless `:core:*` modules contain zero Compose UI dependencies.
 
+## Verifying Release Artifacts
+
+Each GitHub Release includes `Deadbolt-v<version>.apk`, `Deadbolt-v<version>.aab`, and `Deadbolt-v<version>-checksums.sha256` produced directly by [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+```bash
+# Verify file checksums
+sha256sum -c Deadbolt-v1.0.0-checksums.sha256
+
+# Verify APK signing certificate
+apksigner verify --print-certs Deadbolt-v1.0.0.apk
+```
+
 ## Supported Versions
 
 | Version | Status |

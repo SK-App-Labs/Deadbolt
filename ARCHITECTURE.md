@@ -15,7 +15,7 @@ This document defines the permanent architectural invariants and security guaran
 - **Android Manifest Enforcement:**
   - The merged `AndroidManifest.xml` for every build variant (`debug` and `release`) MUST NOT contain `android.permission.INTERNET` or `android.permission.ACCESS_NETWORK_STATE`.
   - Both permissions are explicitly stripped via `tools:node="remove"` in `androidApp/src/main/AndroidManifest.xml`.
-  - An automated Gradle verification gate (`:androidApp:verifyZeroInternetPermission`) parses the merged manifest XML for every Android variant and fails the build if either permission appears in `<uses-permission>` or `<uses-permission-sdk-23>`.
+  - Automated Gradle verification gates (`:androidApp:verifyZeroInternetPermission` and `:androidApp:verifyStaticSecurityInvariants`) parse the merged manifest XML for every Android variant and scan production Kotlin/Swift sources for banned networking, PRNG, or `FLAG_SECURE` violations.
 - **Dependency Hygiene:**
   - No module may depend on HTTP clients, socket libraries, WebView networking wrappers, analytics SDKs, or cloud sync SDKs (e.g., Ktor Client, OkHttp, Retrofit, Firebase, Crashlytics).
 - **iOS / Non-Android Targets:**
@@ -26,14 +26,13 @@ This document defines the permanent architectural invariants and security guaran
 ## 3. Cryptographic Core (`:core:crypto` & `:core:vault`)
 - **No Custom Cryptography:** Use only vetted, audited cryptographic primitives and standard constructions. Never invent custom ciphers, KDFs, MACs, or PRNGs.
 - **CSPRNG Only:** Never use `kotlin.random.Random` or `java.util.Random` for keys, salts, nonces, IVs, or password generation. Use platform CSPRNGs (`SecureRandom` on Android, `SecRandomCopyBytes` on iOS).
-- **Envelope Encryption:**
-  - Each vault is encrypted using a randomly generated **256-bit Data Encryption Key (DEK)**.
-  - The DEK is wrapped by a **Key Encryption Key (KEK)** derived via **Argon2id** from the user's **Master Password** plus an optional **128-bit Secret Key**.
-- **Argon2id Memory Budget:**
-  - Default Argon2id memory parameter is tuned to **19–32 MiB** so that future iOS AutoFill Credential Provider extensions stay strictly within Apple's tight extension RAM ceiling while maintaining strong brute-force resistance.
+- **Key Derivation & Envelope Protection:**
+  - Vault keys are derived from the user's **Master Password**, optional **128-bit Secret Key**, and optional **Key File** via **Argon2id** (or **Argon2d** for KDBX 4.1 compatibility) with bounded parameters.
+  - Default Argon2id memory parameter is tuned to **19–32 MiB** so that the iOS AutoFill Credential Provider extension (`DeadboltAutoFillExtension`) stays strictly within Apple's tight extension RAM ceiling (enforcing a hard **48 MiB** KDF guardrail in `IosAutoFillVaultEngine`) while maintaining strong brute-force resistance.
 - **Standard Vault Container Format (KDBX 4.1):**
   - Vault persistence uses the open **KDBX 4.1** standard.
-  - Authenticated Encryption with Associated Data (**AEAD**): **AES-256-GCM** or **ChaCha20-Poly1305**, paired with **HMAC-SHA-256** header/block integrity verification.
+  - Outer cipher uses **ChaCha20** or **AES-256-CBC** paired with **HMAC-SHA-256** header/block integrity verification, and **ChaCha20** inner-stream protection for protected fields.
+  - Hardware biometric key wrapping uses Android Keystore **AES-256-GCM** and iOS Secure Enclave **P-256 ECIES** (`CryptoKit` / `SecKey`).
 - **Atomic Vault Writes Only:**
   - Vault saves MUST follow the atomic write protocol:
     1. Write complete encrypted payload to a sibling temporary file.
@@ -55,16 +54,17 @@ This document defines the permanent architectural invariants and security guaran
   - Explicit exclusion of all domains (`root`, `file`, `database`, `sharedpref`, `external`) in both `res/xml/backup_rules.xml` (API 29–30) and `res/xml/data_extraction_rules.xml` (API 31+, covering both `<cloud-backup>` and `<device-transfer>`).
 - **Clipboard Hygiene:** Secret copies MUST attach `ClipDescription.EXTRA_IS_SENSITIVE = true` and schedule an automatic clipboard wipe after **30 seconds**.
 - **Auto-Lock & RAM Wipe:** Immediately lock the vault and wipe decrypted key/entry buffers from RAM on app backgrounding and screen-off events.
+- **Android Autofill & APK Pinning:** `DeadboltAutofillService` requires explicit tap authentication via `FLAG_SECURE` activities (`AutofillAuthActivity` / `AutofillSaveActivity`), stages save requests in process-local CSPRNG-tokenized `AutofillSaveStore` (zero plaintext secrets in `Intent` extras), rejects untrusted WebViews (`TrustedBrowsers`), and pins native app signing certificates via `AndroidApkSignatureVerifier`.
 
 ### iOS
-- **Hardware Key Protection:** Apple **Secure Enclave** + Keychain items protected with `kSecAccessControlBiometryCurrentSet`.
-- **Privacy Shield:** Apply a full-screen privacy blur/overlay on `sceneWillResignActive` to prevent decrypted content from appearing in the iOS app switcher snapshot.
+- **Hardware Key Protection:** Apple **Secure Enclave** + shared Keychain Access Group items protected with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAccessControlBiometryCurrentSet` (biometry-only `LAContext`, no device passcode fallback).
+- **Privacy Shield & File Protection:** Apply a full-screen `PrivacyShieldView` overlay on `sceneWillResignActive` / `protectedDataWillBecomeUnavailableNotification` to prevent decrypted content from appearing in the iOS app switcher snapshot, enforce `NSFileProtectionComplete` + `NSURLIsExcludedFromBackupKey = true`, and securely wipe temporary files via `DeadboltSecureFileWiper` (`O_RDWR | O_NOFOLLOW` zero-overwrite + `fsync` + `ftruncate` before unlink).
 - **Clipboard Hygiene:** Secret copies MUST use `UIPasteboard.general.setItems(..., options: [.localOnly: true, .expirationDate: ...])` so secrets never sync via Universal Clipboard and expire automatically.
-- **Headless AutoFill Extension Readiness:** The future Swift `ASCredentialProviderViewController` extension links headless `:core:*` modules directly without pulling in Compose UI (`:shared`), preserving startup latency and staying within Apple's memory limit.
+- **Headless AutoFill Extension:** `DeadboltAutoFillExtension` (`CredentialProviderViewController`) links the headless `DeadboltAutoFillCore.framework` exported from `:core:vault` directly without pulling in Compose UI (`:shared`), sharing vault state via App Group `group.com.skal.deadbolt` while staying within Apple's extension memory limit.
 
 ### Cross-Platform Memory Hygiene
 - Never hold live decrypted secrets, master passphrases, DEKs, KEKs, or TOTP seeds in immutable `kotlin.String` objects (which linger on the heap until GC and cannot be zeroed).
-- Store all sensitive material in mutable `ByteArray` / `CharArray` wrappers (e.g., `SensitiveBytes` / `SensitiveChars` implementing `AutoCloseable`) that explicitly zero-fill (`fill(0)`) immediately after use or on vault lock.
+- Store all sensitive material in mutable `ByteArray` / `CharArray` wrappers (`SecretBytes` / `SecretChars` implementing `AutoCloseable`) that explicitly zero-fill (`fill(0)`) immediately after use or on vault lock.
 - Never log decrypted secrets, keys, salts, nonces, or vault payloads to `println`, Logcat, or `os_log`.
 
 ---
@@ -98,24 +98,24 @@ This document defines the permanent architectural invariants and security guaran
 This project uses **AGP 9 (`com.android.kotlin.multiplatform.library`)**, which separates the Android application shell (`:androidApp`) from the shared Compose Multiplatform UI module (`:shared`) and headless KMP `:core:*` modules.
 
 ```text
-                ┌──────────────┐       ┌──────────────┐
-                │  :androidApp │       │    iosApp    │
-                │ (Android App)│       │  (Xcode App) │
-                └──────┬───────┘       └──────┬───────┘
-                       │                      │ embeds Shared.framework
-                       └──────────┬───────────┘
-                                  ▼
-                             ┌─────────┐
-                             │ :shared │  (Compose Multiplatform UI)
-                             └────┬────┘
-             ┌────────────┬───────┴───────┬────────────┐
-             ▼            ▼               ▼            ▼
+                ┌──────────────┐       ┌─────────────────────────────┐
+                │  :androidApp │       │            iosApp           │
+                │ (Android App)│       │ (Xcode App & AutoFill Ext.) │
+                └──────┬───────┘       └──────┬───────────────┬──────┘
+                       │                      │ embeds        │ links headless
+                       │                      │ Shared        │ DeadboltAutoFillCore
+                       └──────────┬───────────┘               │
+                                  ▼                           │
+                             ┌─────────┐                      │
+                             │ :shared │  (Compose UI)        │
+                             └────┬────┘                      │
+             ┌────────────┬───────┴───────┬────────────┐      │
+             ▼            ▼               ▼            ▼      ▼
        ┌───────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────────┐
        │:core:vault│ │:core:gen…│ │:core:platform│ │  :core:crypto │
        └─────┬─────┘ └────┬─────┘ └──────┬───────┘ └───────────────┘
              │            │              │                 ▲
              └────────────┴──────────────┴─────────────────┘
-(Future iOS AutoFill Extension links headless :core:* modules directly without :shared.)
 ```
 
 ### Strictly Enforced Module Dependency Matrix
